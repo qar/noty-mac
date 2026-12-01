@@ -11,7 +11,7 @@ const { prepareLocalNotificationTools } = require('../dist/main/local-notificati
 function publish(filename, input, extraEnv = {}, script = path.resolve('scripts/ntfy-notify.example.sh')) {
   return new Promise((resolve, reject) => {
     const child = spawn('bash', [script], {
-      env: { ...process.env, NOTY_TRANSPORT: 'local', NOTY_DATABASE_PATH: filename, ...extraEnv },
+      env: { ...process.env, CODEX_THREAD_ID: '', NOTY_TRANSPORT: 'local', NOTY_DATABASE_PATH: filename, ...extraEnv },
       stdio: ['pipe', 'ignore', 'pipe'],
     });
     let stderr = '';

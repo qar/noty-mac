@@ -119,6 +119,7 @@ fi
 if [ -z "$TMUX_TARGET" ] && [[ "$TMUX_PANE" =~ ^%[0-9]+$ ]]; then
   TMUX_TARGET="$TMUX_PANE"
 fi
+EXPLICIT_TMUX_TARGET="$TMUX_TARGET"
 
 if [ -z "$TMUX_TARGET" ] && command -v tmux >/dev/null 2>&1; then
   SOURCE_CWD="${CWD:-$PWD}"
@@ -153,10 +154,56 @@ if [ -z "$TMUX_TARGET" ] && command -v tmux >/dev/null 2>&1; then
     if [ -n "${THREAD_CWD:-}" ]; then
       SOURCE_PROJECT="$(basename "$SOURCE_ROOT")"
     fi
-    TMUX_SESSION="$(tmux display-message -p -t "$TMUX_TARGET" '#S' 2>/dev/null || true)"
-    TMUX_WINDOW="$(tmux display-message -p -t "$TMUX_TARGET" '#I' 2>/dev/null || true)"
-    TMUX_PANE="$(tmux display-message -p -t "$TMUX_TARGET" '#P' 2>/dev/null || true)"
   fi
+fi
+
+# A focused tmux client must belong to the foreground macOS app. Tmux can
+# initially mark a background client as focused before it receives an event.
+focused_tmux_workspace() {
+  [ -x /usr/bin/lsappinfo ] || return 0
+  [ "$(tmux show-options -sv focus-events 2>/dev/null)" = on ] || return 0
+  local app foreground clients flags features session server pid control depth workspace='' found=''
+  app="$(/usr/bin/lsappinfo front 2>/dev/null)" || return 0
+  foreground="$(/usr/bin/lsappinfo info -only pid "$app" 2>/dev/null)" || return 0
+  [[ "$foreground" =~ ^\"pid\"=([0-9]+)$ ]] || return 0
+  foreground="${BASH_REMATCH[1]}"
+  clients="$(LC_ALL=en_US.UTF-8 tmux list-clients -F $'#{client_flags}\t#{client_termfeatures}\t#{session_id}\t#{pid}:#{start_time}\t#{client_pid}\t#{client_control_mode}' 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r flags features session server pid control; do
+    [[ ",$flags," == *,attached,* && ",$flags," == *,focused,* && ",$features," == *,focus,* && "$control" = 0 ]] || continue
+    [[ "$session" =~ ^\$[0-9]+$ && "$server" =~ ^[0-9]+:[0-9]+$ ]] || continue
+    for ((depth=0; depth<16; depth++)); do
+      [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ] || break
+      if [ "$pid" = "$foreground" ]; then
+        workspace="${server},${session}"
+        [ -z "$found" ] || [ "$found" = "$workspace" ] || return 0
+        found="$workspace"
+        break
+      fi
+      pid="$(/bin/ps -p "$pid" -o ppid= 2>/dev/null | tr -d '[:space:]')"
+    done
+  done <<< "$clients"
+  printf '%s' "$found"
+}
+
+PANE_ID='' SERVER_ID='' SESSION_ID='' FOCUSED_WORKSPACE=''
+if [[ "$TMUX_TARGET" =~ ^[A-Za-z0-9_.:%@+/-]+$ && "$TMUX_TARGET" != -* ]]; then
+  snapshot="$(LC_ALL=en_US.UTF-8 tmux display-message -p -t "$TMUX_TARGET" \
+    $'#{pane_id}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pid}:#{start_time}\t#{session_id}' 2>/dev/null || true)"
+  IFS=$'\t' read -r pane_id session window pane server_id session_id <<< "$snapshot"
+  if [[ "$pane_id" =~ ^%[0-9]+$ && "$window" =~ ^[0-9]+$ && "$pane" =~ ^[0-9]+$ ]]; then
+    TMUX_SESSION="$session" TMUX_WINDOW="$window" TMUX_PANE="$pane"
+    if [[ "$server_id" =~ ^[0-9]+:[0-9]+$ && "$session_id" =~ ^\$[0-9]+$ ]]; then
+      PANE_ID="$pane_id" SERVER_ID="$server_id" SESSION_ID="$session_id"
+    fi
+  fi
+fi
+if [ -n "$PANE_ID" ] || [[ "${CODEX_THREAD_ID:-}" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
+  FOCUSED_WORKSPACE="$(focused_tmux_workspace)"
+fi
+if [ -z "${CODEX_THREAD_ID:-}" ]; then
+  if [ -n "$FOCUSED_WORKSPACE" ] && [ "$FOCUSED_WORKSPACE" = "${SERVER_ID},${SESSION_ID}" ] \
+    && { [ -n "$EXPLICIT_TMUX_TARGET" ] || [ "$PANE_ID" = "$SOURCE_TMUX_PANE" ]; }; then exit 0; fi
+  FOCUSED_WORKSPACE=''
 fi
 
 TMUX_INFO=""
@@ -193,6 +240,8 @@ PAYLOAD="$(jq -n \
   --arg tmuxSession "$TMUX_SESSION" \
   --arg tmuxWindow "$TMUX_WINDOW" \
   --arg tmuxPane "$TMUX_PANE" \
+  --arg paneId "$PANE_ID" \
+  --arg serverId "$SERVER_ID" \
   --arg sourceProject "$SOURCE_PROJECT" \
   --arg chainTestApp "$CHAIN_TEST_APP" \
   '{
@@ -214,7 +263,8 @@ PAYLOAD="$(jq -n \
           session: $tmuxSession,
           window: $tmuxWindow,
           pane: $tmuxPane
-        } + (if $sourceProject != "" then {sourceProject: $sourceProject} else {} end))
+        } + (if $paneId != "" then {paneId: $paneId, serverId: $serverId} else {} end)
+          + (if $sourceProject != "" then {sourceProject: $sourceProject} else {} end))
       }
     } else {} end)
   + (if ($chainTestApp | length) > 0 then {
@@ -242,10 +292,13 @@ if [ "$TRANSPORT" = local ]; then
   MESSAGE_ID="$(printf '%s' "$INPUT" | jq -r '.id // empty')"
   [ -n "$MESSAGE_ID" ] || MESSAGE_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
   RECORD="$(printf '%s' "$PAYLOAD" | jq -c \
-    --arg id "$MESSAGE_ID" --arg repo "$REPO" --arg branch "$BRANCH" --arg thread "${CODEX_THREAD_ID:-}" --arg origin "$ORIGIN_THREAD_ID" '
+    --arg id "$MESSAGE_ID" --arg repo "$REPO" --arg branch "$BRANCH" --arg thread "${CODEX_THREAD_ID:-}" \
+    --arg origin "$ORIGIN_THREAD_ID" --arg focus "$FOCUSED_WORKSPACE" '
     {id: $id, channelId: "local-tmux", type: "tmux-agent", title, message, timestamp: (now * 1000 | floor), read: false,
       metadata: ((.metadata // {})
         + (if $repo != "" then {project: {name: $repo, branch: $branch}} else {} end)
+        + (if $focus != "" then ($focus | split(",")) as $workspace
+            | {tmuxFocus: {serverId: $workspace[0], sessionId: $workspace[1]}} else {} end)
         + (if $thread != "" then {agent: ({threadId: $thread}
             + (if $origin != "" and $origin != $thread then {originThreadId: $origin} else {} end))} else {} end))}
     | . + {groupKey: (if .metadata.tmux.target then

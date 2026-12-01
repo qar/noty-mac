@@ -205,7 +205,7 @@ async function reminderPage(t, entry, width) {
       handlers.updated?.();
     };
     window.api = {
-      getNotifications: async () => window.items,
+      getNotifications: async () => structuredClone(window.items),
       getChannels: async () => [{ id: 'plane', name: 'RtiTek Plane', type: 'plane' }, { id: 'ai', name: 'Claude Code 更新', type: 'tmux-agent' }],
       getSelectedNotification: async () => null,
       onNewNotification: on('new'), onWindowShown: on('shown'), onNotificationsUpdated: on('updated'), onNotificationSelected: on('selected'),
@@ -303,6 +303,22 @@ for (const [entry, width] of [['main', 440], ['index', 380]]) {
     await page.keyboard.press('Enter');
     await page.getByRole('alert').waitFor();
     assert.equal(await page.locator('#notification-new').count(), 1);
+  });
+
+  test(`${entry}: a pending group exposes its prior history and opens only the pending reminders`, async t => {
+    const page = await reminderPage(t, entry, width);
+    await page.evaluate(() => {
+      const archived = { ...window.items[1], id: 'archived', read: true, completedAt: Date.now() };
+      window.items = [...window.items, archived];
+      window.pushReminder();
+    });
+    const group = page.locator('.notification-group').filter({ has: page.locator('#notification-1') });
+    const summary = group.locator('.notification-group-history > summary');
+    await summary.filter({ hasText: '相关提醒（2）' }).click();
+    await group.locator('#notification-archived').waitFor({ state: 'visible' });
+    await group.locator('#notification-1 [data-keyboard-open]').click();
+    await page.waitForFunction(() => window.calls.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.calls[0]), { id: '1', options: { notificationIds: ['1', 'old'] } });
   });
 
   test(`${entry}: batch dismissal requires explicit confirmation and does not include new arrivals`, async t => {
