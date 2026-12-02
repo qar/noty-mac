@@ -37,6 +37,8 @@ export interface PlaneEvent {
   workspaceSlug: string;
   url: string | null;
   rawPayload: string;
+  baseUrl?: string;
+  actorId?: string;
   issueIdentifier?: string;
   issueName?: string;
   commentAuthor?: string;
@@ -55,7 +57,8 @@ export interface AppNotification {
   read: boolean;
   completedAt?: number | null;
   metadata?: {
-    tmux?: { target: string; session?: string; sourceProject?: string };
+    tmux?: { target: string; session?: string; window?: string; pane?: string; paneId?: string; serverId?: string; sourceProject?: string };
+    tmuxFocus?: { serverId: string; sessionId: string };
     agent?: { threadId?: string; originThreadId?: string; sourceThreadId?: string };
     project?: { name: string; branch?: string };
     chainTestApp?: string;

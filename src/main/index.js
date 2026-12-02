@@ -8,7 +8,7 @@ const { NotificationDatabase, migrateLegacyStore, LOCAL_CHANNEL } = require('./n
 const LocalNotifications = require('./local-notifications');
 const { prepareLocalNotificationTools } = require('./local-notification-tools');
 const { channelFromInput, safeWebUrl, isPendingNotification } = require('./notification-core');
-const { notificationGroupKey, notificationTmuxTarget: resolveNotificationTmuxTarget } = require('./notification-groups');
+const { groupNotifications, notificationTmuxTarget: resolveNotificationTmuxTarget } = require('./notification-groups');
 const Updater = require('./updater');
 const { toggleWindow, showNotification, getSelectedNotificationId, getWindow } = require('./window');
 const { openMainWindow, hideMainWindow, getMainWindow, destroyMainWindow, getMainWindowView, setMainWindowView, getReminderPinned, setReminderPinned } = require('./main-window');
@@ -67,10 +67,35 @@ async function readCodexPaneSource(threadId, coalesce = false) {
   return read;
 }
 
-function metadataWithCodexSource(notification, source, checkout) {
+async function readNotificationPane(target) {
+  try {
+    const output = await execTmux(['display-message', '-p', '-t', target,
+      '#{pane_id}\t#{session_id}\t#{window_index}\t#{pane_index}\t#{pid}:#{start_time}\t#{pane_pid}']);
+    const [paneId, sessionId, window, pane, serverId, pid] = output.split('\t');
+    if (paneId === target && /^%\d+$/.test(paneId) && /^\$\d+$/.test(sessionId)
+      && /^\d+$/.test(window) && /^\d+$/.test(pane) && /^\d+:\d+$/.test(serverId) && /^\d+$/.test(pid)) {
+      return { paneId, sessionId, window, pane, serverId, pid: Number(pid) };
+    }
+  } catch { /* Unavailable tmux context leaves the reminder deliverable. */ }
+  return null;
+}
+
+async function discardFocusedCodexNotification(notification) {
+  const focus = notification.metadata.tmuxFocus;
+  const source = await readCodexPaneSource(notificationThreadId(notification), true);
+  if (!source.target) return false;
+  const pane = await readNotificationPane(source.target);
+  return Boolean(pane && pane.pid === source.panePid && pane.serverId === focus.serverId && pane.sessionId === focus.sessionId);
+}
+
+function metadataWithCodexSource(notification, source, checkout, pane) {
+  const previous = notification.metadata?.tmux;
+  const identity = pane && pane.pid === source.panePid
+    ? { paneId: pane.paneId, window: pane.window, pane: pane.pane, serverId: pane.serverId }
+    : previous?.target === source.target ? previous : {};
   return { ...notification.metadata,
     agent: { ...notification.metadata?.agent, sourceThreadId: source.threadId },
-    tmux: { ...notification.metadata?.tmux, target: source.target, session: source.session, sourceProject: path.basename(checkout.root) },
+    tmux: { ...identity, target: source.target, session: source.session, sourceProject: path.basename(checkout.root) },
   };
 }
 
@@ -78,11 +103,13 @@ async function enrichNotificationSource(notification) {
   if (notification.type === 'plane') return false;
   const source = await readCodexPaneSource(notificationThreadId(notification), true);
   if (!source.target) return false;
-  const checkout = await readNotificationCheckout(source.target, { allowDirectory: true });
+  const [checkout, pane] = await Promise.all([
+    readNotificationCheckout(source.target, { allowDirectory: true }), readNotificationPane(source.target),
+  ]);
   if (!checkout) return false;
   const current = await notificationDatabase.get(notification.id);
   if (!current) return false;
-  return Boolean(await notificationDatabase.updateContent([{ ...current, metadata: metadataWithCodexSource(current, source, checkout) }]));
+  return Boolean(await notificationDatabase.updateContent([{ ...current, metadata: metadataWithCodexSource(current, source, checkout, pane) }]));
 }
 
 async function openNotificationTarget(notification, options = {}) {
@@ -562,7 +589,7 @@ app.whenReady().then(async () => {
       .catch(error => console.error('[notification-source]', error.message))
       .finally(() => sourceEnrichmentJobs.delete(job));
     sourceEnrichmentJobs.add(job);
-  });
+  }, { shouldDiscard: discardFocusedCodexNotification });
   await localNotifications.start();
   await ntfyClient.subscribeToAllChannels();
 }).catch(error => {
@@ -793,8 +820,10 @@ function setupIPC() {
       if (item.type === 'plane') return item;
       const target = resolveNotificationTmuxTarget(item);
       if (!target) return item;
+      const tmux = item.metadata?.tmux;
+      const session = tmux?.session || (tmux?.window == null || tmux.pane == null ? sessions.get(target) : undefined);
       return { ...item, metadata: { ...item.metadata, tmux: {
-        ...item.metadata?.tmux, target, session: sessions.get(target) || item.metadata?.tmux?.session,
+        ...tmux, target, session,
       } } };
     });
   });
@@ -843,14 +872,13 @@ function setupIPC() {
   // Only reminders visible in the clicked group are dismissed after navigation.
   ipcMain.handle('jump-to-notification-target', async (event, id, options = {}) => {
     const notifications = await notificationDatabase.list();
-    const notification = notifications.find(n => n.id === id);
+    const group = groupNotifications(notifications).find(({ items }) => items.some(item => item.id === id));
+    const notification = group?.items.find(item => item.id === id);
     if (!notification) return { success: false, reason: '提醒已不存在' };
     options = options && typeof options === 'object' ? options : {};
     const relatedIds = new Set(Array.isArray(options.notificationIds) ? options.notificationIds : []);
-    const groupKey = notificationGroupKey(notification);
-    const ids = notifications.filter(item => item.id === id || (relatedIds.has(item.id)
-      && isPendingNotification(item) === isPendingNotification(notification)
-      && notificationGroupKey(item) === groupKey)).map(item => item.id);
+    const ids = group.items.filter(item => item.id === id || (relatedIds.has(item.id)
+      && isPendingNotification(item) === isPendingNotification(notification))).map(item => item.id);
     const result = await openNotificationTarget(notification, options);
     if (result.success) {
       if (result.sourceMetadata) await notificationDatabase.updateContent([{ ...notification, metadata: result.sourceMetadata }]);
