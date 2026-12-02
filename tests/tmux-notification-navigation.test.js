@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function navigation({ project = 'noty-mac', root = '/work/noty-mac', gitFails = false, nonGit = false, sourceProject, directoryChanges = false, tmuxUnavailable = false, codexSource, codexSourceChanges = false, onSource,
+function navigation({ project = 'noty-mac', root = '/work/noty-mac', gitFails = false, nonGit = false, sourceProject, directoryChanges = false, tmuxUnavailable = false, codexSource, codexSourceChanges = false, onSource, paneSnapshot,
   target = '%31', branch, currentBranch = branch, duplicateAgent = false, unrelatedAgentOutsideGit = false, branchChanges = false, staleTarget = false, browserFails = false, onOpen } = {}) {
   const state = { notifications: [{ id: 'one', channelId: 'ai', title: 'Codex update', read: false, message: 'Done',
     metadata: { ...(target || sourceProject ? { tmux: { ...(target ? { target } : {}), ...(sourceProject ? { sourceProject } : {}) } } : {}),
@@ -37,6 +37,7 @@ function navigation({ project = 'noty-mac', root = '/work/noty-mac', gitFails = 
           `${args.includes('branch') ? (branchChanges && branchReads++ > 0 ? 'changed' : currentBranch) : args[1] === '/work/reused' ? '/work/reused' : root}\n`);
         if (args[0] === 'display-message') {
           if (staleTarget === 'missing' && args.includes(target)) return callback(new Error('Pane does not exist'));
+          if (args.at(-1).startsWith('#{pane_id}\t#{session_id}')) return callback(null, paneSnapshot || '');
           if (unrelatedAgentOutsideGit && args.includes('%90') && args.at(-1) === '#{pane_current_path}') return callback(null, '/work/no-repository\n');
           const value = args.at(-1) === '#{pane_current_path}' ? (staleTarget && args.includes(target) ? '/work/reused'
             : nonGit ? (directoryChanges && directoryReads++ > 0 ? `/other/${project || sourceProject}` : root) : `${root}/src`)
@@ -69,6 +70,7 @@ function navigation({ project = 'noty-mac', root = '/work/noty-mac', gitFails = 
   vm.runInNewContext(fs.readFileSync(require.resolve('../dist/main/index'), 'utf8') + '\nnotificationDatabase = database; updateTrayIcon = async () => {}; setupIPC();', context);
   return { commands, state, handlers, trayMessages, desktopMessages, jump: (options) => handlers.get('jump-to-notification-target')({}, 'one', options),
     enrich: () => context.enrichNotificationSource(state.notifications[0]),
+    discardFocused: () => context.discardFocusedCodexNotification(state.notifications[0]),
     sourceQueries: () => sourceReads,
     sourceThreads,
     notifications: () => handlers.get('get-notifications')() };
@@ -76,6 +78,20 @@ function navigation({ project = 'noty-mac', root = '/work/noty-mac', gitFails = 
 
 const boundSource = { target: '%90', panePid: 200, clientPid: 201, serverPid: 999, port: 55467,
   threadId: '22222222-2222-4222-8222-222222222222', session: 'source-session' };
+
+test('a Codex reminder is suppressed only for the verified source and recorded foreground workspace', async () => {
+  const focus = { serverId: '51:123', sessionId: '$4' };
+  const setup = (source, snapshot) => {
+    const app = navigation({ codexSource: source, paneSnapshot: snapshot });
+    app.state.notifications[0].metadata.tmuxFocus = focus;
+    return app;
+  };
+  assert.equal(await setup(boundSource, '%90\t$4\t1\t2\t51:123\t200').discardFocused(), true);
+  assert.equal(await setup(boundSource, '%90\t$5\t1\t2\t51:123\t200').discardFocused(), false);
+  assert.equal(await setup(boundSource, '%90\t$4\t1\t2\t88:345\t200').discardFocused(), false);
+  assert.equal(await setup(boundSource, '%90\t$4\t1\t2\t51:123\t201').discardFocused(), false);
+  assert.equal(await setup({ reason: 'source_unavailable' }, '%90\t$4\t1\t2\t51:123\t200').discardFocused(), false);
+});
 
 test('a thread binding selects its own client even when the checkout and stored target are ambiguous', async () => {
   const app = navigation({ codexSource: boundSource, duplicateAgent: true });
@@ -169,7 +185,7 @@ test('Plane navigation acknowledges only requested messages from the same task a
   } } };
   app.state.notifications = [item, { ...item, id: 'same' }, { ...item, id: 'not-requested' },
     { ...item, id: 'other', metadata: { plane: { ...item.metadata.plane, issueId: 'issue-b' } } },
-    { ...item, id: 'channel', channelId: 'other' }];
+    { ...item, id: 'channel', channelId: 'other', metadata: { plane: { ...item.metadata.plane, url: 'https://other.example/rti-tek/browse/TRV-1/' } } }];
   assert.equal((await app.jump({ notificationIds: ['one', 'same', 'other', 'channel'] })).success, true);
   assert.deepEqual(app.state.notifications.filter(item => item.read).map(item => item.id), ['one', 'same']);
 });
