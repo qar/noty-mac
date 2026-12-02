@@ -2,11 +2,13 @@ const sqlite3 = require('@vscode/sqlite3');
 const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
-const { notificationGroupKey } = require('./notification-groups');
+const { notificationGroupKey, groupNotifications } = require('./notification-groups');
+const { isPendingNotification } = require('./notification-core');
 
 const LOCAL_CHANNEL = Object.freeze({
   id: 'local-tmux', name: '本机 AI 通知', type: 'tmux-agent', transport: 'local', url: 'local://tmux',
 });
+const VISIBLE = "(source != 'local' OR presented = 1 OR json_extract(payload, '$.metadata.tmuxFocus') IS NULL)";
 
 function validateNotification(item) {
   if (!item || typeof item.id !== 'string' || !item.id || typeof item.channelId !== 'string'
@@ -146,7 +148,7 @@ class NotificationDatabase {
   }
 
   list({ pendingOnly = false, channelId, type } = {}) {
-    const conditions = [], values = [];
+    const conditions = [VISIBLE], values = [];
     if (pendingOnly) conditions.push("((kind = 'plane' AND COALESCE(completed_at, 0) = 0) OR (kind != 'plane' AND is_read = 0))");
     if (channelId !== undefined) { conditions.push('channel_id = ?'); values.push(channelId); }
     if (type !== undefined) { conditions.push('kind = ?'); values.push(type); }
@@ -155,16 +157,44 @@ class NotificationDatabase {
   }
 
   get(id) {
-    return this._enqueue(async () => decode(await this._get('SELECT * FROM notifications WHERE id = ?', [id])));
+    return this._enqueue(async () => decode(await this._get(`SELECT * FROM notifications WHERE id = ? AND ${VISIBLE}`, [id])));
   }
 
   findNtfy(channelId, ntfyId) {
     return this._enqueue(async () => decode(await this._get('SELECT * FROM notifications WHERE channel_id = ? AND ntfy_id = ?', [channelId, ntfyId])));
   }
 
+  async hasNtfyDelivery(channelId, ntfyId) {
+    return Boolean(ntfyId && await this._enqueue(() => this._get('SELECT 1 FROM notification_deliveries WHERE key = ?',
+      [JSON.stringify(['ntfy', channelId, ntfyId])])));
+  }
+
+  async ignoredNtfyTimestamp(channelId) {
+    const row = await this._enqueue(() => this._get('SELECT value FROM notification_meta WHERE key = ?', [`ntfy-ignored:${channelId}`]));
+    return Number(row?.value) || 0;
+  }
+
+  discardNtfy(item, existingId) {
+    return this._enqueue(() => this._transaction(async () => {
+      await this._rememberDelivery(item);
+      await this._run(`INSERT INTO notification_meta(key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        WHERE CAST(excluded.value AS INTEGER) > CAST(notification_meta.value AS INTEGER)`,
+      [`ntfy-ignored:${item.channelId}`, String(item.timestamp)]);
+      if (!existingId) return false;
+      const result = await this._run('DELETE FROM notifications WHERE id = ? AND channel_id = ? AND ntfy_id = ?',
+        [existingId, item.channelId, item.ntfyId]);
+      return Boolean(result.changes);
+    }));
+  }
+
   pendingGroupCount() {
-    return this._enqueue(async () => (await this._get(`SELECT COUNT(DISTINCT COALESCE(group_key, id)) AS count FROM notifications
-      WHERE (kind = 'plane' AND COALESCE(completed_at, 0) = 0) OR (kind != 'plane' AND is_read = 0)`)).count);
+    return this._enqueue(async () => {
+      const rows = await this._all(`SELECT is_read, completed_at,
+        CASE kind WHEN 'plane' THEN json_remove(payload, '$.message', '$.metadata.plane.rawPayload') ELSE payload END AS payload
+        FROM notifications WHERE ${VISIBLE}`);
+      return groupNotifications(rows.map(decode)).filter(group => group.items.some(isPendingNotification)).length;
+    });
   }
 
   insert(item, source = 'ntfy') {
@@ -225,15 +255,26 @@ class NotificationDatabase {
     return this._enqueue(() => this._run("DELETE FROM notifications WHERE kind != 'plane' AND is_read = 1"));
   }
 
-  takeLocal(limit = 100) {
-    return this._enqueue(async () => {
-      if (!await this._get("SELECT 1 FROM notifications WHERE source = 'local' AND presented = 0 LIMIT 1")) return [];
-      return this._transaction(async () => {
-        const rows = await this._all("SELECT * FROM notifications WHERE source = 'local' AND presented = 0 ORDER BY seq LIMIT ?", [limit]);
-        for (const row of rows) await this._run('UPDATE notifications SET presented = 1 WHERE seq = ?', [row.seq]);
-        return rows.map(decode);
-      });
-    });
+  async takeLocal(limit = 100, shouldDiscard = () => false) {
+    const rows = await this._enqueue(() => this._all("SELECT * FROM notifications WHERE source = 'local' AND presented = 0 ORDER BY seq LIMIT ?", [limit]));
+    if (!rows.length) return [];
+    const items = rows.map(decode);
+    // Source verification may contact the local Codex server. Do it outside
+    // the SQLite transaction so it cannot hold up writers.
+    const discarded = await Promise.all(items.map(item => item.metadata?.tmuxFocus && shouldDiscard(item)));
+    return this._enqueue(() => this._transaction(async () => {
+      const accepted = [];
+      for (const [index, row] of rows.entries()) {
+        if (discarded[index]) {
+          // Keep the delivery key so a retried hook cannot recreate the event.
+          await this._run('DELETE FROM notifications WHERE seq = ? AND presented = 0', [row.seq]);
+        } else {
+          const result = await this._get('UPDATE notifications SET presented = 1 WHERE seq = ? AND presented = 0 RETURNING *', [row.seq]);
+          if (result) accepted.push(decode(result));
+        }
+      }
+      return accepted;
+    }));
   }
 
   close() {

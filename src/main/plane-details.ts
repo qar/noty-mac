@@ -11,8 +11,41 @@ export function migratePlaneCredentials(channels: Channel[], legacy: { baseUrl?:
 
 export class PlaneDetailsClient {
   private projects = new Map<string, Promise<unknown>>();
+  private users = new Map<string, { key: string; result: Promise<string>; retryAfter: number }>();
 
   constructor(private fetchImpl: typeof fetch = fetch) {}
+
+  private async readJson(url: string, apiKey: string, timeout = 10000): Promise<unknown> {
+    const response = await this.fetchImpl(url, {
+      headers: { 'X-API-Key': apiKey }, redirect: 'error', signal: AbortSignal.timeout(timeout),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Plane HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  currentUserId(channel: Channel, apiKey: string): Promise<string> {
+    const base = safeWebUrl(channel.planeBaseUrl)?.replace(/\/+$/, '');
+    if (!base || !apiKey) return Promise.resolve('');
+    const key = JSON.stringify([base, apiKey]);
+    const cached = this.users.get(channel.id);
+    if (cached?.key === key && Date.now() < cached.retryAfter) return cached.result;
+
+    const entry = { key, retryAfter: Infinity, result: this.readJson(`${base}/api/v1/users/me/`, apiKey, 4000)
+      .then(user => {
+        if (user && typeof user === 'object' && 'id' in user && typeof user.id === 'string' && user.id.trim()) {
+          return user.id.trim();
+        }
+        throw new Error('Missing Plane user ID');
+      }).catch(() => {
+        entry.retryAfter = Date.now() + 60000;
+        return '';
+      }) };
+    this.users.set(channel.id, entry);
+    return entry.result;
+  }
 
   async read(channel: Channel, plane: PlaneEvent, apiKey: string): Promise<{ issueIdentifier?: string; issueName?: string }> {
     const base = safeWebUrl(channel.planeBaseUrl)?.replace(/\/+$/, '');
@@ -20,23 +53,13 @@ export class PlaneDetailsClient {
     if (!base || !workspace || !plane.projectId || !plane.issueId || !apiKey) return {};
     if (channel.planeWorkspaceSlug && channel.planeWorkspaceSlug !== plane.workspaceSlug) return {};
     const projectPath = `${base}/api/v1/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(plane.projectId)}/`;
-    const read = async (url: string): Promise<unknown> => {
-      const response = await this.fetchImpl(url, {
-        headers: { 'X-API-Key': apiKey }, redirect: 'error', signal: AbortSignal.timeout(10000),
-      });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(`Plane HTTP ${response.status}`);
-      }
-      return response.json();
-    };
-    const issue = await read(`${projectPath}issues/${encodeURIComponent(plane.issueId)}/`);
+    const issue = await this.readJson(`${projectPath}issues/${encodeURIComponent(plane.issueId)}/`, apiKey);
     const embedded = planeIssueDetails(issue);
     if (embedded.issueIdentifier) return embedded;
     const key = JSON.stringify([channel.id, projectPath]);
     let project = this.projects.get(key);
     if (!project) {
-      project = read(projectPath).catch(error => { this.projects.delete(key); throw error; });
+      project = this.readJson(projectPath, apiKey).catch(error => { this.projects.delete(key); throw error; });
       this.projects.set(key, project);
     }
     // A missing project permission must not discard an available task name.
