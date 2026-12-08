@@ -468,6 +468,7 @@ let tray = null;
 let ntfyClient = null;
 let notificationDatabase = null;
 let localNotifications = null;
+let automation = null;
 let updater = null;
 let quitting = false;
 let incomingRefreshTimer = null;
@@ -479,6 +480,7 @@ app.on('before-quit', event => {
   clearTimeout(incomingRefreshTimer);
   ntfyClient?.unsubscribeAll();
   void (async () => {
+    await automation?.stop();
     await localNotifications?.stop();
     await Promise.allSettled([...sourceEnrichmentJobs]);
     await ntfyClient?.planeDetailsQueue;
@@ -526,7 +528,7 @@ app.whenReady().then(async () => {
   registerLocalAiIpc();
   registerSettingsIpc();
   registerProjectsIpc();
-  registerWorkflowIpc();
+  automation = registerWorkflowIpc();
   if (process.argv.includes('--show-notifications')) {
     openNotificationsView();
   } else if (process.argv.includes('--show-main-window')) {
@@ -538,7 +540,7 @@ app.whenReady().then(async () => {
   updater.cleanupStagingDir();
 
   // 初始化 ntfy 客户端
-  ntfyClient = new NtfyClient(notificationDatabase);
+  ntfyClient = new NtfyClient(notificationDatabase, (channel, plane, timestamp) => automation.accept(channel, plane, timestamp));
 
   // 监听新通知事件
   ntfyClient.on('notification', (notification) => {
@@ -565,6 +567,7 @@ app.whenReady().then(async () => {
   });
   await localNotifications.start();
   await ntfyClient.subscribeToAllChannels();
+  automation.wake();
 }).catch(error => {
   console.error('[notifications] startup:', error);
   dialog.showErrorBox('无法载入通知记录', `旧记录已保留。请检查存储空间及文件权限，然后重新启动 Noty。\n${error.message}`);

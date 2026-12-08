@@ -254,6 +254,7 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
 
 .workflow-toolbar h1 { font-size: var(--fs-title); }
 .workflow-definitions { padding: var(--space-2); }
+.workflow-automations { padding-bottom: var(--space-2); margin-bottom: var(--space-2); border-bottom: 1px solid var(--color-divider); }
 .workflow-definition,
 .workflow-run-link {
   width: 100%;
@@ -262,6 +263,8 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
   text-align: left;
   border-radius: var(--radius-sm);
 }
+.workflow-run-link span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-run-link small { flex-shrink: 0; }
 .workflow-definition {
   flex-direction: column;
   gap: 2px;
@@ -291,6 +294,13 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
 .workflow-detail-header p { color: var(--color-text-secondary); }
 .workflow-title-input { width: 100%; font-size: var(--fs-page-title); font-weight: 650; }
 .workflow-detail-header textarea { width: 100%; min-height: 56px; margin-top: var(--space-2); resize: vertical; }
+.workflow-rules-header { flex-wrap: wrap; }
+.workflow-rules-header > div:last-child { flex-wrap: wrap; }
+.workflow-rule-list { list-style: none; padding: 0; }
+.workflow-rule-list li { border-top: 1px solid var(--color-divider); }
+.workflow-rule-list .workflow-task-row { border-bottom: 0; }
+.workflow-rule-list .workflow-task-row small { flex-shrink: 0; }
+.workflow-rule-error { color: var(--color-danger); margin-bottom: var(--space-2); }
 
 .workflow-section { margin-bottom: var(--space-6); }
 .workflow-section-heading { justify-content: space-between; margin-bottom: var(--space-3); }

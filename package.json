@@ -35,6 +35,7 @@
     "@vscode/sqlite3": "^5.1.14-vscode",
     "electron-store": "^8.1.0",
     "html-to-text": "^9.0.5",
+    "js-yaml": "^4.3.3",
     "lucide-react": "^1.28.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

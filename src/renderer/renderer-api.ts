@@ -17,6 +17,7 @@ import type {
 import type { AppPreferences } from '../main/settings-types';
 import type { AppNotification, Channel, ChannelOptions } from '../main/notification-types';
 import type { CompleteWorkflowTaskInput, WorkflowDefinition, WorkflowRun, WorkflowRunInput, WorkflowSnapshot } from '../main/workflow-types';
+import type { AutomationRulesSnapshot } from '../main/automation-rules';
 
 export type { AppPreferences } from '../main/settings-types';
 
@@ -93,6 +94,11 @@ export interface AppApi {
     cleanupRun(runId: string): Promise<WorkflowRun>;
     onUpdated(callback: () => void): () => void;
     onTaskOutput(callback: (event: { runId: string; taskId: string; output: string }) => void): () => void;
+  };
+  automation: {
+    snapshot(): Promise<AutomationRulesSnapshot>;
+    openDirectory(): Promise<void>;
+    retry(runId: string): Promise<void>;
   };
   getChannels(): Promise<Channel[]>;
   addChannel(name: string, url: string, options?: ChannelOptions): Promise<Channel[]>;

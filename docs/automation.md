@@ -1,0 +1,98 @@
+# 用 Plane 消息触发 Noty 自动化
+
+在 Noty 的「工作流 → 自动化」中打开规则目录。每个 Markdown 文件定义一条规则。文件头指定触发事件、使用的本地 AI 程序和执行目标。正文说明 agent 要完成的工作。
+
+## 配置 Plane 和本地 AI
+
+1. 在「设置 → 通知」中添加 Plane 来源，并确认一条新任务或评论能出现在 Noty 提醒中。接入方法见 [Plane 通知](plane-notifications.md)。
+2. 为该来源填写 Plane API 密钥。按标签或标题匹配评论时，Noty 会用密钥读取工单详情。自动提交 PR 的规则还需要给任务发评论、改状态的权限。
+3. 在「设置 → 本地 AI」中添加并启用本地程序。规则的 `agent` 要与程序显示名称一致。将 Prompt 传递方式设为标准输入，并逐行填写命令参数。
+
+下面用已登录的 `codex` CLI 配置两个程序。先用「测试」验证可执行命令、登录状态和 Prompt。开发程序的超时可设置为 30 分钟。
+
+| 显示名称 | 可执行命令 | 运行参数，每项一行 |
+| --- | --- | --- |
+| Codex 周报 | `codex` | `exec`、`--sandbox`、`read-only`、`--skip-git-repo-check`、`-` |
+| Codex 开发 | `codex` | `exec`、`--sandbox`、`workspace-write`、`-` |
+
+在启动规则前，确认对应的 Plane 通知只来自你信任的来源。使用中转 Worker 时，将 ntfy topic 的发布权限留给中转服务。把 API 密钥保存在通知来源设置中。
+
+## 用 TRV 工单更新周报
+
+在规则目录中创建 `trv-weekly.md`。将示例的工作区、项目 ID 和周报路径换成实际值。周报所在目录需要已经存在。标题含有 `TRV` 时匹配。如果项目使用固定的 TRV 标签，可以把 `titleContains` 换成 `labelId`。
+
+```markdown
+---
+id: trv-weekly
+name: 更新 TRV 周报
+enabled: false
+agent: Codex 周报
+when:
+  workspace: rtitek
+  projectId: 11111111-1111-4111-8111-111111111111
+  events: [issue.created, issue.updated, issue.commented]
+  titleContains: TRV
+reportFile: /Users/your-name/Documents/weekly-report.md
+---
+用简体中文更新这条 TRV 工单的周报进展。
+第一行使用「- [任务号或任务名称](任务链接)：当前进展」。
+有必要时增加一行缩进，写明阻塞、验证结果或下一步。
+保留旧条目中仍成立的信息。只写资料中有依据的进展。
+```
+
+1. 在「工作流 → 自动化」点击「检查规则」，确认规则显示「已停用」。
+2. 将文件内的 `enabled` 改为 `true`。再次检查规则，确认显示「已启用」。
+3. 在测试工单中修改一次状态或添加评论。打开自动化执行，检查「更新周报」的状态。
+4. 打开周报。Noty 会新增一个带任务链接的条目。对同一任务再次更新时，Noty 会替换该任务的条目并保留周报其他内容。
+
+周报由 Noty 写入。agent 只需输出完整的 Markdown 条目。Noty 使用成对的 HTML 注释标记工单条目。移动条目时一起移动两条标记。换周时可以归档旧周报，再为当前周使用原路径，或修改规则的 `reportFile`。
+
+## 自动处理温湿度传感器工单
+
+使用本机已有的小程序 Git 仓库。确认 `origin` 的读取和推送地址都对应指定的 GitHub 仓库，并在终端用 `gh auth status` 检查登录。Noty 使用「设置 → 常规」中的 worktree 目录。Git 需要能从本机读取目标分支、创建提交并推送功能分支。
+
+在规则目录中创建 `sensor-miniapp.md`。用实际的项目、指派人和目标状态 UUID 替换示例值。
+
+```markdown
+---
+id: sensor-miniapp
+name: 处理温湿度传感器小程序工单
+enabled: false
+agent: Codex 开发
+when:
+  workspace: rtitek
+  projectId: 22222222-2222-4222-8222-222222222222
+  events: [issue.assigned]
+  assigneeId: 33333333-3333-4333-8333-333333333333
+  titleContains: 温湿度传感器
+delivery:
+  directory: /Users/your-name/projects/sensor-miniapp
+  githubRepository: your-org/sensor-miniapp
+  baseBranch: develop
+  stateId: 44444444-4444-4444-8444-444444444444
+---
+阅读工单和仓库说明。只处理这条工单涉及的小程序代码。
+使用仓库约定的方式运行测试和构建，并汇报实际执行结果。
+```
+
+启用这条规则后，用一张测试工单验证。把符合条件的工单新指派给规则指定的账号。创建工单时已指派给该账号也会触发。
+
+1. Noty 核实当前指派人，拉取 `origin` 上的目标分支，并创建独立的功能分支和 worktree。
+2. agent 在 worktree 内修改代码并验证。agent 确认验证通过后，Noty 提交变更、推送功能分支并创建 PR。
+3. Noty 将 PR 链接写入 Plane 评论，然后把任务移到 `stateId` 对应的状态。通常可选「待审查」一类状态。
+4. 在执行详情核对 worktree 路径、PR 链接和各步骤状态。同一规则对同一工单使用一次交付记录。
+
+### 查看配置用的 ID
+
+从 Noty 提醒展开「原始 JSON」。工作区一般在 `workspace_slug`。项目 ID 在 `data.project` 中，展开对象时取 `id`。标签 ID 可从工单事件的 `data.labels` 或 `data.label_ids` 读取。指派新增事件的 `activity.new_identifier` 是新指派人的 ID，也可使用 Plane 的 `GET /api/v1/users/me/` 查询当前账号 `id`。
+
+使用项目的 `GET /api/v1/workspaces/<workspace>/projects/<projectId>/states/` 查询状态列表，取目标状态的 `id`。也可在测试工单上手动移入目标状态，从该事件的 `activity.new_identifier` 读取它。
+
+## 检查和恢复执行
+
+- 保存规则后，下一条 Plane 消息会使用新配置。规则只接收保存之后发布的事件。启用前已经收到的提醒可继续在提醒列表查看。
+- 规则按工作区和项目匹配。`labelId` 和 `titleContains` 都填写时，两个条件都要命中。标题匹配忽略大小写。`issue.assigned` 依据新增指派人匹配。
+- Noty 在线时在后台执行，主窗口可以关闭。退出或休眠期间的补收范围取决于 ntfy 的缓存。已入队的执行保存在本机，运行中退出的步骤会标为「已中断」。
+- 修复权限、网络或本地环境后，打开执行详情并点击「重试失败步骤」。Noty 会保留已成功的步骤，并在重试时检查已有的 PR 和评论。
+- 在执行详情可停止当前步骤。将规则设为 `enabled: false` 可暂停接收新事件。已经入队的执行使用入队时保存的规则。
+- 通用规则可用 `workingDirectory` 指定本机目录，并在正文说明操作。每条规则选择 `workingDirectory`、`reportFile` 或 `delivery` 其中一项。

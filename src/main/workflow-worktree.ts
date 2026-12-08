@@ -12,6 +12,9 @@ export async function createWorkflowContexts(input: {
   workflowName: string;
   runId: string;
   rootDirectory: string;
+  reuseExisting?: boolean;
+  signal?: AbortSignal;
+  branchNamespace?: string;
 }): Promise<WorkflowExecutionContext[]> {
   const root = path.resolve(input.rootDirectory);
   await fs.mkdir(root, { recursive: true });
@@ -23,16 +26,34 @@ export async function createWorkflowContexts(input: {
       const directory = path.join(root, `${slug}-${input.runId.slice(0, 8)}`);
       const relative = path.relative(root, directory);
       if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('worktree 路径越界');
-      const branch = `noty/${slug}-${input.runId.slice(0, 8)}`;
-      await execFileAsync('git', ['-C', repository.projectId, 'rev-parse', '--verify', baseBranch]);
-      await execFileAsync('git', ['-C', repository.projectId, 'worktree', 'add', '-b', branch, directory, baseBranch]);
-      contexts.push({ repositoryAlias: repository.alias, projectId: repository.projectId, baseBranch, branch, directory });
+      const branch = `${input.branchNamespace ?? 'noty'}/${slug}-${input.runId.slice(0, 8)}`;
+      const context = { repositoryAlias: repository.alias, projectId: repository.projectId, baseBranch, branch, directory };
+      if (!input.reuseExisting || !await hasWorkflowContext(context, input.signal)) {
+        const options = { signal: input.signal };
+        await execFileAsync('git', ['-C', repository.projectId, 'rev-parse', '--verify', '--end-of-options', baseBranch], options);
+        await execFileAsync('git', ['-C', repository.projectId, 'worktree', 'add', '-b', branch, directory, baseBranch], options);
+      }
+      contexts.push(context);
     }
     return contexts;
   } catch (error) {
-    await rollbackWorkflowContexts(contexts);
+    if (!input.reuseExisting) await rollbackWorkflowContexts(contexts);
     throw error;
   }
+}
+
+export async function hasWorkflowContext(context: WorkflowExecutionContext, signal?: AbortSignal): Promise<boolean> {
+  const directory = await fs.realpath(context.directory).catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!directory) return false;
+  const { stdout } = await execFileAsync('git', ['-C', context.projectId, 'worktree', 'list', '--porcelain', '-z'], { signal });
+  return stdout.split('\0\0').some(record => {
+    const lines = record.split('\0');
+    return (lines[0] === `worktree ${directory}` || lines[0] === `worktree ${context.directory}`)
+      && lines.includes(`branch refs/heads/${context.branch}`) && !lines.some(line => line.startsWith('prunable'));
+  });
 }
 
 export async function removeCleanWorkflowContexts(contexts: WorkflowExecutionContext[]): Promise<void> {

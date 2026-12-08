@@ -1,4 +1,6 @@
-export type WorkflowTaskKind = 'manual' | 'approval' | 'command' | 'ai';
+import type { AutomationRunContext } from './automation-types';
+
+export type WorkflowTaskKind = 'manual' | 'approval' | 'command' | 'ai' | 'automation';
 export type WorkflowStageMode = 'serial' | 'parallel';
 export type WorkflowTaskStatus =
   | 'blocked'
@@ -91,6 +93,7 @@ export interface WorkflowRun {
   createdAt: number;
   updatedAt: number;
   completedAt: number | null;
+  automation?: AutomationRunContext;
 }
 
 export interface WorkflowSnapshot {
