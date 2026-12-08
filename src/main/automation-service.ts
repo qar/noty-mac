@@ -216,6 +216,10 @@ export class AutomationService {
     this.wake();
   }
 
+  activeRunCount(): number {
+    return this.workflows.snapshot().runs.filter(run => run.automation && run.status === 'active').length;
+  }
+
   wake(): void {
     if (this.stopping) return;
     if (this.worker) {
@@ -325,7 +329,13 @@ export class AutomationService {
     });
     signal.addEventListener('abort', () => process.cancel(), { once: true });
     const result = await process.completion;
-    if (result.status !== 'success') return { ...result, error: result.error ?? `agent 执行结束：${result.status}` };
+    if (result.status !== 'success') {
+      const stderr = result.stderr.trim().slice(-3000);
+      return {
+        ...result,
+        error: [result.error, stderr].filter(Boolean).join('\n') || `agent 执行结束：${result.status}`,
+      };
+    }
     if (plane?.delivery) {
       const lines = result.stdout.trim().split(/\r?\n/);
       if (lines.pop() !== READY_FOR_PR) return { ...result, status: 'failed', error: 'agent 未确认已完成任务并通过验证，请查看日志' };

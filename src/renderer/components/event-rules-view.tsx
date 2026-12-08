@@ -4,6 +4,8 @@ import type { AutomationRuleStatus, AutomationRulesSnapshot, EventProjectChoice,
 import type { LocalAiProgram } from '../../main/local-ai-types';
 import type { Channel } from '../../main/notification-types';
 import type { Project } from '../../main/types';
+import type { WorkflowRun } from '../../main/workflow-types';
+import { AutomationActivity } from './automation-activity';
 
 const EVENT_LABELS: Record<ProjectPlaneEvent, string> = {
   'issue.created': '工单新建',
@@ -11,7 +13,12 @@ const EVENT_LABELS: Record<ProjectPlaneEvent, string> = {
   'issue.commented': '新增评论',
 };
 
-export function EventRulesView({ programs, projects }: { programs: LocalAiProgram[]; projects: Project[] }) {
+export function EventRulesView({ programs, projects, runs, onSelectRun }: {
+  programs: LocalAiProgram[];
+  projects: Project[];
+  runs: WorkflowRun[];
+  onSelectRun(runId: string): void;
+}) {
   const [rules, setRules] = useState<AutomationRulesSnapshot | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [draft, setDraft] = useState<ProjectEventDraft | null>(null);
@@ -52,6 +59,7 @@ export function EventRulesView({ programs, projects }: { programs: LocalAiProgra
     onCancel={() => setDraft(null)} onSaved={() => { setDraft(null); void refresh(); }} />;
 
   return <div className="workflow-summary">
+    <AutomationActivity runs={runs} onSelectRun={onSelectRun} />
     <header className="workflow-detail-header workflow-rules-header">
       <div><h1>自动化规则</h1></div>
       <div>

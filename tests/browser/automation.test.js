@@ -156,7 +156,7 @@ if (prompt === 'Confirm the selected model') {
   await application.close();
   application = null;
   page = await launch();
-  await page.getByRole('button', { name: /Sensor.*失败/ }).click();
+  await page.locator('.workflow-run-link').filter({ hasText: 'Sensor' }).click();
   await page.getByRole('button', { name: '重试失败步骤' }).click();
   await waitForRun(page, 'Sensor', 'failed', 'comment');
   await page.getByRole('button', { name: '重试失败步骤' }).click();

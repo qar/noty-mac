@@ -73,6 +73,7 @@ if (prompt.includes('Hold the agent')) {
   let page = await launch();
   source.send('plane', 'sample', planeData('created', PROJECT, 'Previous sensor task'));
   await page.getByRole('button', { name: '事件自动化', exact: true }).click();
+  await page.getByRole('heading', { name: '活跃任务', exact: true }).waitFor();
   const createRule = async ({ title, channel, project, programName, prompt, repositoryPath, args, event }) => {
     await page.getByRole('button', { name: '新建规则', exact: true }).click();
     await page.getByLabel('规则名称').fill(title);
