@@ -153,6 +153,7 @@ if (prompt === 'Confirm the selected model') {
   plane.send('sensor-assigned', issueEvent(SENSOR, 'Sensor', { field: 'assignees', new_identifier: USER }));
   plane.send('sensor-assigned-again', issueEvent(SENSOR, 'Sensor', { field: 'assignees', new_identifier: USER }));
   await waitForRun(page, 'Sensor', 'failed', 'pull-request');
+  await page.getByText('当前没有正在处理的工单', { exact: true }).waitFor();
   await application.close();
   application = null;
   page = await launch();

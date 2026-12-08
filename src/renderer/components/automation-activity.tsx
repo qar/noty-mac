@@ -3,7 +3,8 @@ import { Activity, Clock3, FolderOpen, ListTodo } from 'lucide-react';
 import type { WorkflowRun } from '../../main/workflow-types';
 
 export function automationRunIsActive(run: WorkflowRun): boolean {
-  return Boolean(run.automation && run.status === 'active');
+  return Boolean(run.automation && run.status === 'active'
+    && Object.values(run.tasks).every(task => !['failed', 'interrupted'].includes(task.status)));
 }
 
 export function AutomationActivity({ runs, onSelectRun }: { runs: WorkflowRun[]; onSelectRun(runId: string): void }) {

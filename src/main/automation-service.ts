@@ -217,7 +217,7 @@ export class AutomationService {
   }
 
   activeRunCount(): number {
-    return this.workflows.snapshot().runs.filter(run => run.automation && run.status === 'active').length;
+    return this.workflows.snapshot().runs.filter(run => run.automation && isActiveAutomationRun(run)).length;
   }
 
   wake(): void {
@@ -419,4 +419,9 @@ function success(fields: Partial<WorkflowExecutionResult> = {}): WorkflowExecuti
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isActiveAutomationRun(run: WorkflowRun): boolean {
+  return run.status === 'active'
+    && Object.values(run.tasks).every(task => !['failed', 'interrupted'].includes(task.status));
 }
