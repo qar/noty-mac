@@ -163,8 +163,11 @@ export function normalizePlaneNotification(channel: ChannelOptions, rawPayload: 
     create: '新建', created: '新建', update: '更新', updated: '更新', delete: '删除', deleted: '删除',
   };
   const summary = [actionLabels[action] || action, eventLabels[event] || event].filter(Boolean).join('');
-  const actor = record(activity.actor);
+  const actor = record(activity.actor ?? payload.actor);
   const actorName = personName(actor);
+  const actorId = id(activity.actor) || id(payload.actor)
+    || (['create', 'created'].includes(action) ? id(data.created_by)
+      : ['update', 'updated'].includes(action) ? id(data.updated_by) : '');
   const issueDetails = planeIssueDetails(event === 'issue' ? data : issue, project);
   if (!issueDetails.issueIdentifier && url) {
     const identifier = new URL(url).pathname.match(/\/browse\/([\w-]+-\d+)\/?$/)?.[1];
@@ -174,7 +177,7 @@ export function normalizePlaneNotification(channel: ChannelOptions, rawPayload: 
   const creator = data.created_by;
   // On edits/deletions the event actor may not be the comment's author.
   const commentAuthor = event === 'issue_comment'
-    ? personName(creator) || (id(creator) && id(creator) !== id(actor) ? '' : actorName) : '';
+    ? personName(creator) || (id(creator) && id(creator) !== actorId ? '' : actorName) : '';
   const createdAt = text(data.created_at);
   const commentCreatedAt = event === 'issue_comment' && createdAt && Number.isFinite(Date.parse(createdAt))
     ? new Date(createdAt).toISOString() : '';
@@ -193,6 +196,7 @@ export function normalizePlaneNotification(channel: ChannelOptions, rawPayload: 
     metadata: { plane: {
       deliveryId: text(payload.delivery_id), event, action, field, issueId, projectId, workspaceSlug, url, rawPayload,
       ...issueDetails,
+      ...(actorId ? { actorId } : {}),
       ...(commentAuthor ? { commentAuthor } : {}),
       ...(commentCreatedAt ? { commentCreatedAt } : {}),
       ...(parseError ? { parseError } : {}),

@@ -96,7 +96,7 @@ export interface LoadedAutomationRule extends AutomationRuleStatus {
 
 export interface WorkItemContent {
   title: string;
-  description: string;
+  description?: string;
   identifier: string;
   assignees?: string[];
   labels?: string[];
@@ -331,7 +331,8 @@ export function workItemContent(value: unknown): WorkItemContent {
   const item = object(value);
   return {
     title: text(item.name).slice(0, 300),
-    description: (text(item.description_stripped) || plainText(item.description_html)).slice(0, 16_000),
+    ...('description_stripped' in item || 'description_html' in item
+      ? { description: (text(item.description_stripped) || plainText(item.description_html)).slice(0, 16_000) } : {}),
     identifier: text(item.identifier).slice(0, 100),
     assignees: memberIds(item.assignee_ids ?? item.assignees),
     labels: memberIds(item.label_ids ?? item.labels),

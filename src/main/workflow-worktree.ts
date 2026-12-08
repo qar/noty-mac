@@ -60,6 +60,15 @@ export async function hasWorkflowContext(context: WorkflowExecutionContext, sign
   });
 }
 
+export async function restoreWorkflowContexts(contexts: WorkflowExecutionContext[], signal: AbortSignal): Promise<WorkflowExecutionContext[]> {
+  for (const context of contexts) {
+    if (!await hasWorkflowContext(context, signal)) {
+      await execFileAsync('git', ['-C', context.projectId, 'worktree', 'add', '--', context.directory, context.branch], { signal });
+    }
+  }
+  return contexts;
+}
+
 export async function removeCleanWorkflowContexts(contexts: WorkflowExecutionContext[]): Promise<void> {
   for (const context of contexts) {
     const { stdout } = await execFileAsync('git', ['-C', context.directory, 'status', '--porcelain']);

@@ -20,7 +20,7 @@ import type {
   CompleteWorkflowTaskInput, WorkflowDefinition, WorkflowExecutionContext, WorkflowRun,
   WorkflowRunInput, WorkflowSnapshot, WorkflowTaskAttempt,
 } from './workflow-types';
-import type { AutomationRunContext } from './automation-types';
+import type { AutomationRunContext, PlaneAutomationRunContext, PlaneProjectEvent } from './automation-types';
 import { createWorkflowContexts, removeCleanWorkflowContexts } from './workflow-worktree';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -33,6 +33,7 @@ export interface WorkflowExecutionResult {
   stderr: string;
   error?: string;
   contexts?: WorkflowExecutionContext[];
+  processedPlaneEventKeys?: string[];
   evidence?: string;
   note?: string;
 }
@@ -41,6 +42,7 @@ type AutomationExecutor = (run: WorkflowRun, signal: AbortSignal) => Promise<Wor
 
 export class WorkflowService {
   private active = new Map<string, AbortController>();
+  private cleaning = new Set<string>();
 
   constructor() {
     this.recoverInterruptedRuns();
@@ -87,7 +89,44 @@ export class WorkflowService {
 
   enqueueAutomation(definition: WorkflowDefinition, input: WorkflowRunInput, context: AutomationRunContext): boolean {
     const runs = this.runs();
-    if (runs.some(run => run.automation?.key === context.key)) return false;
+    if (context.source !== 'ntfy' && context.projectEvents) {
+      const event = context.projectEvents.pending[0];
+      const matching = runs.flatMap(run => {
+        const saved = run.automation;
+        if (!saved || saved.source === 'ntfy' || !saved.projectEvents
+          || saved.ruleId !== context.ruleId || saved.baseUrl !== context.baseUrl || saved.workspace !== context.workspace
+          || saved.projectId !== context.projectId || saved.issueId !== context.issueId) return [];
+        return [{ run, saved, events: saved.projectEvents }];
+      });
+      if (matching.some(({ events }) => events.receivedKeys.includes(event.key))) return false;
+      const repository = definition.repositories[0]?.projectId;
+      const reusable = matching.find(({ run, events }) => run.status !== 'cancelled'
+        && run.definition.repositories[0]?.projectId === repository
+        && (events.cleanedContexts || run.status === 'active' || !repository || run.contexts.length));
+      if (reusable) {
+        const { run, saved, events } = reusable;
+        events.pending.push(event);
+        events.receivedKeys.push(event.key);
+        run.automation = {
+          ...context,
+          item: {
+            ...saved.item, ...context.item,
+            title: context.item.title || saved.item.title,
+            identifier: context.item.identifier || saved.item.identifier,
+          },
+          worktreesDirectory: saved.worktreesDirectory,
+          projectEvents: events,
+        };
+        // Keep the directory name stable if Git created the worktree before Noty could save it.
+        run.definition = { ...definition, name: run.definition.name, createdAt: run.definition.createdAt };
+        if (run.status !== 'active') queuePlaneAgent(run);
+        run.updatedAt = Date.now();
+        this.writeRuns(runs);
+        return true;
+      }
+    } else if (runs.some(run => run.automation?.key === context.key)) {
+      return false;
+    }
     const run = createWorkflowRun(definition, input);
     runs.unshift({ ...run, automation: context });
     this.writeRuns(runs);
@@ -96,6 +135,7 @@ export class WorkflowService {
 
   nextAutomation(): WorkflowRun | undefined {
     return this.runs().slice().reverse().find(run => run.automation && run.status === 'active'
+      && !this.cleaning.has(run.id)
       && Object.values(run.tasks).some(task => task.status === 'ready')
       && Object.values(run.tasks).every(task => !['failed', 'interrupted', 'running'].includes(task.status)));
   }
@@ -162,9 +202,19 @@ export class WorkflowService {
           : result.status === 'cancelled' ? 'interrupted' : 'failed';
         saved.error = result.error;
         current.status = saved.status;
-        if (result.contexts) next.contexts = result.contexts;
+        const automation = next.automation;
+        const events = automation?.source === 'ntfy' ? undefined : automation?.projectEvents;
+        if (result.contexts) {
+          next.contexts = result.contexts;
+          if (events) delete events.cleanedContexts;
+        }
         if (result.evidence) current.evidence = result.evidence;
         if (result.note) current.note = result.note;
+        if (events && result.status === 'success' && result.processedPlaneEventKeys) {
+          const processed = new Set(result.processedPlaneEventKeys);
+          events.pending = events.pending.filter(event => !processed.has(event.key));
+          if (events.pending.length) queuePlaneAgent(next);
+        }
         return settleWorkflowRun(next);
       });
     } catch (error) {
@@ -235,8 +285,22 @@ export class WorkflowService {
   async cleanup(runId: string): Promise<WorkflowRun> {
     const run = this.requireRun(runId);
     if (run.status === 'active') throw new Error('进行中的执行不能清理上下文');
-    await removeCleanWorkflowContexts(run.contexts);
-    return this.updateRun(runId, (next) => { next.contexts = []; return next; });
+    if (this.cleaning.has(runId)) throw new Error('正在清理执行上下文');
+    this.cleaning.add(runId);
+    try {
+      await removeCleanWorkflowContexts(run.contexts);
+      return this.updateRun(runId, next => {
+        next.contexts = [];
+        const automation = next.automation;
+        if (automation && automation.source !== 'ntfy' && automation.projectEvents && run.contexts.length) {
+          automation.projectEvents.cleanedContexts = run.contexts;
+          if (next.status === 'active') queuePlaneAgent(next);
+        }
+        return next;
+      });
+    } finally {
+      this.cleaning.delete(runId);
+    }
   }
 
   private definitions(): WorkflowDefinition[] { return store.get('workflowDefinitions') ?? []; }
@@ -263,14 +327,47 @@ export class WorkflowService {
   }
   private recoverInterruptedRuns(): void {
     const runs = this.runs(); let changed = false;
-    for (const run of runs) for (const task of Object.values(run.tasks)) {
-      if (task.status !== 'running') continue;
-      task.status = 'interrupted'; changed = true;
-      const attempt = task.attempts.at(-1);
-      if (attempt?.status === 'running') { attempt.status = 'interrupted'; attempt.finishedAt = Date.now(); }
+    for (const run of runs) {
+      const automation = run.automation;
+      if (automation && automation.source !== 'ntfy' && !automation.projectEvents
+        && !automation.workingDirectory && !automation.reportFile && !automation.delivery) {
+        const event = legacyPlaneEvent(run, automation);
+        if (event) {
+          automation.projectEvents = {
+            pending: run.status === 'active' ? [event] : [],
+            receivedKeys: [event.key],
+          };
+          changed = true;
+        }
+      }
+      for (const task of Object.values(run.tasks)) {
+        if (task.status !== 'running') continue;
+        task.status = 'interrupted'; changed = true;
+        const attempt = task.attempts.at(-1);
+        if (attempt?.status === 'running') { attempt.status = 'interrupted'; attempt.finishedAt = Date.now(); }
+      }
     }
     if (changed) this.writeRuns(runs);
   }
+}
+
+function queuePlaneAgent(run: WorkflowRun): void {
+  const prepare = run.tasks.prepare;
+  const needsWorktree = prepare && !run.contexts.length;
+  if (needsWorktree) prepare.status = 'ready';
+  run.tasks.agent.status = needsWorktree ? 'blocked' : 'ready';
+  run.status = 'active';
+  run.completedAt = null;
+}
+
+function legacyPlaneEvent(run: WorkflowRun, context: PlaneAutomationRunContext): PlaneProjectEvent | undefined {
+  try {
+    const key: unknown = JSON.parse(context.key);
+    if (Array.isArray(key) && key.length === 6 && typeof key[5] === 'string') {
+      return { key: key[5], timestamp: run.createdAt, comment: context.comment, change: context.change };
+    }
+  } catch { /* An unrecognized delivery key cannot be recovered. */ }
+  return undefined;
 }
 
 function interpolate(value: string, run: WorkflowRun): string {

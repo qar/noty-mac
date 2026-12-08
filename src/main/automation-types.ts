@@ -1,4 +1,5 @@
-import type { AutomationDelivery, WorkItemContent } from './automation-rules';
+import type { AutomationDelivery, ProjectPlaneEvent, WorkItemContent } from './automation-rules';
+import type { WorkflowExecutionContext } from './workflow-types';
 
 interface AutomationRunOptions {
   ruleId: string;
@@ -6,6 +7,14 @@ interface AutomationRunOptions {
   channelId: string;
   args?: string[];
   worktreesDirectory?: string;
+}
+
+export interface PlaneProjectEvent {
+  key: string;
+  kind?: ProjectPlaneEvent;
+  timestamp: number;
+  comment: string;
+  change: string;
 }
 
 export interface PlaneAutomationRunContext extends AutomationRunOptions {
@@ -21,6 +30,11 @@ export interface PlaneAutomationRunContext extends AutomationRunOptions {
   workingDirectory?: string;
   reportFile?: string;
   delivery?: AutomationDelivery & { assigneeId: string; worktreesDirectory: string };
+  projectEvents?: {
+    pending: PlaneProjectEvent[];
+    receivedKeys: string[];
+    cleanedContexts?: WorkflowExecutionContext[];
+  };
 }
 
 export interface NtfyAutomationRunContext extends AutomationRunOptions {

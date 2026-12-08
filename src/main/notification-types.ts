@@ -35,6 +35,7 @@ export interface PlaneEvent {
   issueId: string;
   projectId: string;
   workspaceSlug: string;
+  actorId?: string;
   url: string | null;
   rawPayload: string;
   issueIdentifier?: string;

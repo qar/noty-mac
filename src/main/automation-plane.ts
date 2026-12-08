@@ -3,6 +3,7 @@ import type { Channel } from './notification-types';
 import type { PlaneAutomationRunContext } from './automation-types';
 import { object, uuid, workItemContent } from './automation-rules';
 import { safeWebUrl } from './notification-core';
+import { PlaneDetailsClient } from './plane-details';
 
 const store = require('./store');
 
@@ -24,11 +25,27 @@ export function planeIssueLink(issue: PlaneIssueLocation): string {
 }
 
 export class AutomationPlaneClient {
+  private readonly details: PlaneDetailsClient;
+
   constructor(
     private readonly channels: () => Channel[] = () => store.get('channels'),
     private readonly decrypt: (value: string) => string = value => safeStorage.decryptString(Buffer.from(value, 'base64')),
     private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
+  ) {
+    this.details = new PlaneDetailsClient(fetchImpl);
+  }
+
+  async isOwnEvent(issue: PlaneIssueLocation, actor: string | undefined): Promise<boolean> {
+    const actorId = uuid(actor);
+    if (!actorId) return false;
+    try {
+      const channel = this.channelFor(issue);
+      const key = this.apiKey(channel);
+      return uuid(await this.details.currentUserId(channel, key)) === actorId;
+    } catch {
+      return false;
+    }
+  }
 
   async read(issue: PlaneIssueLocation, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const data = object(await this.request(issue, '', { signal }));
@@ -76,19 +93,26 @@ export class AutomationPlaneClient {
     await this.request(issue, '', { method: 'PATCH', body: JSON.stringify({ state: target }), signal });
   }
 
-  private async request(issue: PlaneIssueLocation, suffix: string, options: RequestInit): Promise<unknown> {
+  private channelFor(issue: PlaneIssueLocation): Channel {
     const channel = this.channels().find(item => item.id === issue.channelId && item.type === 'plane');
     if (!channel || planeAutomationBaseUrl(channel) !== issue.baseUrl
       || (channel.planeWorkspaceSlug && channel.planeWorkspaceSlug !== issue.workspace)) {
       throw new Error('Plane 通知来源已移除或地址已改动');
     }
+    return channel;
+  }
+
+  private apiKey(channel: Channel): string {
     if (!channel.encryptedPlaneApiKey) throw new Error('请为 Plane 通知来源设置 API 密钥');
-    let key: string;
     try {
-      key = this.decrypt(channel.encryptedPlaneApiKey);
+      return this.decrypt(channel.encryptedPlaneApiKey);
     } catch {
       throw new Error('无法读取 Plane API 密钥，请在通知设置中重新填写');
     }
+  }
+
+  private async request(issue: PlaneIssueLocation, suffix: string, options: RequestInit): Promise<unknown> {
+    const key = this.apiKey(this.channelFor(issue));
     const url = `${issue.baseUrl}/api/v1/workspaces/${issue.workspace}/projects/${issue.projectId}/issues/${issue.issueId}/${suffix}`;
     const timeout = AbortSignal.timeout(15_000);
     // Electron 28's Node runtime lacks AbortSignal.any.

@@ -51,7 +51,8 @@ export function registerWorkflowIpc(readChannelNotifications: (channelId: string
     service.cancel(runId, taskId)
   );
   ipcMain.handle('workflow:cleanup-run', async (_event, runId: string) => {
-    const result = await service.cleanup(runId); changed(); return result;
+    try { return await service.cleanup(runId); }
+    finally { changed(); automation.wake(); }
   });
   return automation;
 }
