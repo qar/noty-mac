@@ -8,12 +8,16 @@
 2. 为该来源填写 Plane API 密钥。按标签或标题匹配评论时，Noty 会用密钥读取工单详情。自动提交 PR 的规则还需要给任务发评论、改状态的权限。
 3. 在「设置 → 本地 AI」中添加并启用本地程序。规则的 `agent` 要与程序显示名称一致。将 Prompt 传递方式设为标准输入，并逐行填写命令参数。
 
-下面用已登录的 `codex` CLI 配置两个程序。先用「测试」验证可执行命令、登录状态和 Prompt。开发程序的超时可设置为 30 分钟。
+在终端运行 `codex login status`。如果显示 `Not logged in`，先运行 `codex login` 完成登录。
+
+下面用 `codex` CLI 配置两个程序。可以从「Codex CLI」模板开始。运行参数的第一行是 `exec`，最后一行是 `-`。保存后点击「运行测试」，验证 CLI 能通过标准输入接收 Prompt 并返回结果。
 
 | 显示名称 | 可执行命令 | 运行参数，每项一行 |
 | --- | --- | --- |
 | Codex 周报 | `codex` | `exec`、`--sandbox`、`read-only`、`--skip-git-repo-check`、`-` |
 | Codex 开发 | `codex` | `exec`、`--sandbox`、`workspace-write`、`-` |
+
+将「Codex 开发」的工作目录设为本机小程序 Git 仓库，供「运行测试」使用。自动化交付时，Noty 会在本次执行创建的 worktree 里启动它。开发程序的超时可设置为 30 分钟。
 
 在启动规则前，确认对应的 Plane 通知只来自你信任的来源。使用中转 Worker 时，将 ntfy topic 的发布权限留给中转服务。把 API 密钥保存在通知来源设置中。
 

@@ -743,6 +743,9 @@ function TestPanel({ program, dirty }: { program: LocalAiProgram; dirty: boolean
       if (event.runId !== runIdRef.current) return;
       runIdRef.current = null;
       cancelRequestedRef.current = false;
+      if (event.status !== 'success' && event.status !== 'cancelled' && event.stderr.trim()) {
+        setOutputTab('stderr');
+      }
       setTest((current) => ({
         ...current,
         phase: 'finished',
