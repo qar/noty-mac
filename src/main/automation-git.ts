@@ -40,8 +40,8 @@ async function verifyRemote(directory: string, delivery: AutomationDelivery, sig
   }
 }
 
-export async function prepareDeliveryWorktree(run: WorkflowRun, signal: AbortSignal): Promise<WorkflowExecutionContext[]> {
-  const delivery = run.automation!.delivery!;
+export async function prepareDeliveryWorktree(run: WorkflowRun, issue: PlaneAutomationRunContext, signal: AbortSignal): Promise<WorkflowExecutionContext[]> {
+  const delivery = issue.delivery!;
   await verifyRemote(delivery.directory, delivery, signal);
   const branch = delivery.baseBranch;
   await command('git', ['fetch', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], delivery.directory, signal);
@@ -66,8 +66,7 @@ function validatedPullRequest(value: unknown, repository: string): string {
   return url.href;
 }
 
-export async function publishDeliveryPullRequest(run: WorkflowRun, signal: AbortSignal): Promise<string> {
-  const issue = run.automation!;
+export async function publishDeliveryPullRequest(run: WorkflowRun, issue: PlaneAutomationRunContext, signal: AbortSignal): Promise<string> {
   const delivery = issue.delivery!;
   const context = run.contexts[0];
   if (!context || !await hasWorkflowContext(context, signal)) throw new Error('执行对应的 worktree 已移除或分支已改变');
@@ -102,3 +101,4 @@ export async function publishDeliveryPullRequest(run: WorkflowRun, signal: Abort
   ], cwd, signal);
   return validatedPullRequest(url, delivery.githubRepository);
 }
+import type { PlaneAutomationRunContext } from './automation-types';

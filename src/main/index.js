@@ -528,7 +528,7 @@ app.whenReady().then(async () => {
   registerLocalAiIpc();
   registerSettingsIpc();
   registerProjectsIpc();
-  automation = registerWorkflowIpc();
+  automation = registerWorkflowIpc(channelId => notificationDatabase.list({ channelId }));
   if (process.argv.includes('--show-notifications')) {
     openNotificationsView();
   } else if (process.argv.includes('--show-main-window')) {
@@ -540,7 +540,9 @@ app.whenReady().then(async () => {
   updater.cleanupStagingDir();
 
   // 初始化 ntfy 客户端
-  ntfyClient = new NtfyClient(notificationDatabase, (channel, plane, timestamp) => automation.accept(channel, plane, timestamp));
+  ntfyClient = new NtfyClient(notificationDatabase,
+    (channel, plane, timestamp) => automation.accept(channel, plane, timestamp),
+    (channel, notification) => automation.acceptNtfy(channel, notification));
 
   // 监听新通知事件
   ntfyClient.on('notification', (notification) => {
@@ -695,7 +697,11 @@ function buildTrayContextMenu() {
     },
     {
       label: '打开主界面',
-      click: openMainInterface
+      click: () => openMainInterface()
+    },
+    {
+      label: '事件自动化',
+      click: () => openMainInterface('automation')
     },
     { type: 'separator' },
     syncItem,
@@ -746,13 +752,13 @@ async function updateTrayIcon() {
 
 let requestedSettingsTab = 'general';
 
-function openMainInterface() {
-  const fromReminders = getMainWindowView() === 'notifications';
-  if (fromReminders) setMainWindowView('dashboard');
+function openMainInterface(view) {
+  const target = view ?? (getMainWindowView() === 'notifications' ? 'dashboard' : undefined);
+  if (target) setMainWindowView(target);
   const window = openMainWindow();
-  if (!fromReminders) return;
+  if (!target) return;
   const navigate = () => {
-    if (!window.isDestroyed()) window.webContents.send('dashboard:navigate', 'dashboard');
+    if (!window.isDestroyed()) window.webContents.send('dashboard:navigate', target);
   };
   if (window.webContents.isLoadingMainFrame()) window.webContents.once('did-finish-load', navigate);
   else navigate();
@@ -948,7 +954,7 @@ function setupIPC() {
   ipcMain.handle('dashboard:get-initial-view', () => getMainWindowView());
   ipcMain.handle('dashboard:get-settings-tab', () => requestedSettingsTab);
   ipcMain.on('dashboard:set-view', (event, view) => {
-    if (view === 'dashboard' || view === 'workspace' || view === 'workflow' || view === 'settings' || view === 'notifications') {
+    if (['dashboard', 'workspace', 'workflow', 'automation', 'settings', 'notifications'].includes(view)) {
       setMainWindowView(view);
     }
   });

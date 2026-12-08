@@ -166,7 +166,7 @@ export function WorkspaceApp() {
     if (!dashboardApi) return;
     let active = true;
     const navigate = (view: DashboardView, tab?: 'general' | 'channels'): void => {
-      if (!active || !['dashboard', 'workspace', 'workflow', 'settings', 'notifications'].includes(view)) return;
+      if (!active || !['dashboard', 'workspace', 'workflow', 'automation', 'settings', 'notifications'].includes(view)) return;
       setActiveView(view);
       if (view === 'settings' && tab) setSettingsTab(tab);
       if (view !== 'workspace') {
@@ -338,7 +338,7 @@ export function WorkspaceApp() {
   const shellStateClass =
     activeView === 'notifications'
       ? ' is-notifications'
-      : activeView === 'dashboard'
+      : activeView === 'dashboard' || activeView === 'automation'
       ? ' is-dashboard'
       : activeView === 'settings'
       ? ' is-settings'
@@ -351,13 +351,14 @@ export function WorkspaceApp() {
   return (
     <>
       <div className={`app-shell${shellStateClass}`}>
-        {activeView === 'dashboard' ? (
+        {activeView === 'dashboard' || activeView === 'automation' ? (
           <DashboardRail
             activeView={activeView}
             onDashboard={() => showDashboardView('dashboard')}
             onNotifications={() => showDashboardView('notifications')}
             onWorkspaces={() => showDashboardView('workspace')}
             onWorkflows={() => showDashboardView('workflow')}
+            onAutomation={() => showDashboardView('automation')}
             onSettings={() => showDashboardView('settings')}
           />
         ) : activeView === 'notifications' ? null : activeView === 'settings' ? (
@@ -376,6 +377,7 @@ export function WorkspaceApp() {
             onNotifications={() => showDashboardView('notifications')}
             onSettings={() => showDashboardView('settings')}
             onWorkflows={() => showDashboardView('workflow')}
+            onAutomation={() => showDashboardView('automation')}
             workflowActive={activeView === 'workflow'}
           />
         )}
@@ -390,8 +392,8 @@ export function WorkspaceApp() {
           />
         ) : activeView === 'settings' ? (
           <SettingsView activeTab={settingsTab} />
-        ) : activeView === 'workflow' ? (
-          <WorkflowView projects={projects} />
+        ) : activeView === 'workflow' || activeView === 'automation' ? (
+          <WorkflowView key={activeView} projects={projects} automation={activeView === 'automation'} />
         ) : hasWorkspaces ? (
           <>
             <WorkspacePanel

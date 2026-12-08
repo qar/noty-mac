@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Check, CirclePlay, FolderOpen, Plus, RefreshCw, Save, SkipForward, Workflow as WorkflowIcon } from 'lucide-react';
-import type { AutomationRulesSnapshot } from '../../main/automation-rules';
 import type { Project } from '../../main/types';
 import type { WorkflowDefinition, WorkflowRun, WorkflowStageMode, WorkflowTaskKind } from '../../main/workflow-types';
 import type { LocalAiProgram } from '../../main/local-ai-types';
+import { EventRulesView } from './event-rules-view';
 
 const api = window.api.workflow;
 
-export function WorkflowView({ projects }: { projects: Project[] }) {
+export function WorkflowView({ projects, automation }: { projects: Project[]; automation: boolean }) {
   const [definitions, setDefinitions] = useState<WorkflowDefinition[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -15,8 +15,6 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
   const [draft, setDraft] = useState<WorkflowDefinition | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [aiPrograms, setAiPrograms] = useState<LocalAiProgram[]>([]);
-  const [automationSelected, setAutomationSelected] = useState(false);
-  const [rules, setRules] = useState<AutomationRulesSnapshot | null>(null);
 
   const refresh = useCallback(async () => {
     const snapshot = await api.snapshot();
@@ -26,15 +24,6 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
   }, []);
   useEffect(() => { void refresh(); return api.onUpdated(() => void refresh()); }, [refresh]);
   useEffect(() => { void window.api.localAi.list().then(setAiPrograms); }, []);
-  const refreshRules = useCallback(async () => {
-    try { setRules(await window.api.automation.snapshot()); }
-    catch (error) { setRules({ directory: '', rules: [], intakeError: String(error) }); }
-  }, []);
-  useEffect(() => {
-    if (!automationSelected) return;
-    void refreshRules();
-    return api.onUpdated(() => void refreshRules());
-  }, [automationSelected, refreshRules]);
   const selected = definitions.find((item) => item.id === selectedId) ?? null;
   const selectedRun = runs.find((item) => item.id === selectedRunId) ?? null;
 
@@ -47,7 +36,6 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
         { id: crypto.randomUUID(), name: '确认准备完成', kind: 'manual' },
       ] }],
     };
-    setAutomationSelected(false);
     setSelectedRunId(null); setSelectedId(next.id); setDraft(next);
   };
   const edit = (definition: WorkflowDefinition) => { setSelectedRunId(null); setSelectedId(definition.id); setDraft(structuredClone(definition)); };
@@ -91,10 +79,6 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
     catch (error) { alert(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(null); }
   };
-  const openRules = async () => {
-    try { await window.api.automation.openDirectory(); }
-    catch (error) { alert(error instanceof Error ? error.message : String(error)); }
-  };
   const retry = async (run: WorkflowRun) => {
     setBusy('retry');
     try { await window.api.automation.retry(run.id); await refresh(); }
@@ -104,23 +88,22 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
 
   return <section className="workflow-view">
     <aside className="workflow-browser">
-      <header className="workflow-toolbar"><h1>工作流</h1><button className="icon-btn" title="新建工作流" onClick={newWorkflow}><Plus /></button></header>
+      <header className="workflow-toolbar"><h1>{automation ? '事件自动化' : '工作流'}</h1>{!automation ? <button className="icon-btn" title="新建工作流" onClick={newWorkflow}><Plus /></button> : null}</header>
       <ul className="workflow-definitions">
-        <li className="workflow-automations">
-          <button className={`workflow-definition${automationSelected && !selectedRunId ? ' is-active' : ''}`} onClick={() => { setAutomationSelected(true); setSelectedRunId(null); setDraft(null); }}>
-            <strong>自动化</strong>
+        {automation ? <li className="workflow-automations">
+          <button className={`workflow-definition${!selectedRunId ? ' is-active' : ''}`} onClick={() => setSelectedRunId(null)}>
+            <strong>规则</strong>
           </button>
           {runs.filter(run => run.automation).map(run => <button key={run.id}
             className={`workflow-run-link${selectedRunId === run.id ? ' is-active' : ''}`}
-            onClick={() => { setAutomationSelected(true); setSelectedRunId(run.id); setDraft(null); }}>
+            onClick={() => setSelectedRunId(run.id)}>
             <span title={run.input.title}>{run.input.title}</span><small>{automationRunLabel(run)}</small>
           </button>)}
-        </li>
-        {definitions.map((definition) => <li key={definition.id}>
-          <button className={`workflow-definition${!automationSelected && selectedId === definition.id && !selectedRunId ? ' is-active' : ''}`} onClick={() => { setAutomationSelected(false); setSelectedId(definition.id); setSelectedRunId(null); setDraft(null); }}>
+        </li> : definitions.map((definition) => <li key={definition.id}>
+          <button className={`workflow-definition${selectedId === definition.id && !selectedRunId ? ' is-active' : ''}`} onClick={() => { setSelectedId(definition.id); setSelectedRunId(null); setDraft(null); }}>
             <strong>{definition.name}</strong><span>{definition.stages.length} 个阶段 · v{definition.version}</span>
           </button>
-          {runs.filter((run) => run.workflowId === definition.id).map((run) => <button key={run.id} className={`workflow-run-link${selectedRunId === run.id ? ' is-active' : ''}`} onClick={() => { setAutomationSelected(false); setSelectedId(definition.id); setSelectedRunId(run.id); setDraft(null); }}>
+          {runs.filter((run) => run.workflowId === definition.id).map((run) => <button key={run.id} className={`workflow-run-link${selectedRunId === run.id ? ' is-active' : ''}`} onClick={() => { setSelectedId(definition.id); setSelectedRunId(run.id); setDraft(null); }}>
             <span>{run.input.title}</span><small>{RUN_LABELS[run.status]}</small>
           </button>)}
         </li>)}
@@ -129,36 +112,11 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
     <main className="workflow-detail">
       {draft ? <WorkflowEditor draft={draft} projects={projects} aiPrograms={aiPrograms} onChange={setDraft} onSave={() => void save()} saving={busy === 'save'} />
         : selectedRun ? <RunDetail run={selectedRun} busy={busy} onAction={taskAction} onCleanup={() => void cleanup(selectedRun)} onRetry={() => void retry(selectedRun)} />
-        : automationSelected ? <AutomationRules rules={rules} onOpen={() => void openRules()} onRefresh={() => void refreshRules()} />
+        : automation ? <EventRulesView programs={aiPrograms} projects={projects} />
         : selected ? <WorkflowSummary definition={selected} onEdit={() => edit(selected)} onRun={() => void createRun(selected)} busy={busy === 'run'} />
         : <div className="workflow-empty"><WorkflowIcon /><span>暂无工作流</span><button className="btn btn-primary" onClick={newWorkflow}>新建工作流</button></div>}
     </main>
   </section>;
-}
-
-function AutomationRules({ rules, onOpen, onRefresh }: { rules: AutomationRulesSnapshot | null; onOpen(): void; onRefresh(): void }) {
-  return <div className="workflow-summary">
-    <header className="workflow-detail-header workflow-rules-header">
-      <div><h1>自动化规则</h1></div>
-      <div>
-        <button className="btn btn-secondary" onClick={onRefresh}><RefreshCw />检查规则</button>
-        <button className="btn btn-primary" onClick={onOpen}><FolderOpen />打开规则目录</button>
-      </div>
-    </header>
-    {rules?.intakeError ? <p role="alert" className="workflow-rule-error">{rules.intakeError}</p> : null}
-    {rules ? rules.rules.length
-      ? <ul className="workflow-rule-list">{rules.rules.map(rule => <li key={rule.file}>
-          <div className="workflow-task-row">
-            <span className={`workflow-status ${rule.error ? 'is-failed' : rule.enabled ? 'is-succeeded' : ''}`} />
-            <span>{rule.name || rule.file}</span>
-            <small>{rule.error ? '需要修正' : rule.enabled ? '已启用' : '已停用'}</small>
-          </div>
-          {rule.name ? <code className="workflow-task-meta">{rule.file}</code> : null}
-          {rule.error ? <p className="workflow-task-meta is-error">{rule.error}</p> : null}
-        </li>)}</ul>
-      : <p>暂无规则文件</p>
-      : <p role="status">正在读取规则…</p>}
-  </div>;
 }
 
 function WorkflowEditor({ draft, projects, aiPrograms, onChange, onSave, saving }: { draft: WorkflowDefinition; projects: Project[]; aiPrograms: LocalAiProgram[]; onChange(value: WorkflowDefinition): void; onSave(): void; saving: boolean }) {

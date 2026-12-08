@@ -137,6 +137,9 @@ contextBridge.exposeInMainWorld('api', {
   },
   automation: {
     snapshot: () => ipcRenderer.invoke('automation:snapshot'),
+    projects: (channelId) => ipcRenderer.invoke('automation:projects', channelId),
+    saveRule: (draft) => ipcRenderer.invoke('automation:save-rule', draft),
+    selectRepository: () => ipcRenderer.invoke('automation:select-repository'),
     openDirectory: () => ipcRenderer.invoke('automation:open-directory'),
     retry: (runId) => ipcRenderer.invoke('automation:retry', runId),
   },

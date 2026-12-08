@@ -2,14 +2,23 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { convert } from 'html-to-text';
-import type { PlaneEvent } from './notification-types';
+import type { AppNotification, PlaneEvent } from './notification-types';
 
-const { load, JSON_SCHEMA } = require('js-yaml');
+const { load, dump, JSON_SCHEMA } = require('js-yaml');
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const EVENTS = ['issue.created', 'issue.updated', 'issue.commented', 'issue.assigned'] as const;
 const MAX_RULE_BYTES = 64 * 1024;
 
 export type AutomationEvent = typeof EVENTS[number];
+export type ProjectPlaneEvent = Exclude<AutomationEvent, 'issue.assigned'>;
+
+export interface EventRuleIdentity {
+  id: string;
+  name: string;
+  enabled: boolean;
+  agent: string;
+  instructions: string;
+}
 
 export interface AutomationDelivery {
   directory: string;
@@ -18,11 +27,8 @@ export interface AutomationDelivery {
   stateId: string;
 }
 
-export interface AutomationRule {
-  id: string;
-  name: string;
-  enabled: boolean;
-  agent: string;
+export interface AutomationRule extends EventRuleIdentity {
+  source?: undefined;
   when: {
     workspace: string;
     projectId: string;
@@ -34,7 +40,37 @@ export interface AutomationRule {
   workingDirectory?: string;
   reportFile?: string;
   delivery?: AutomationDelivery;
+}
+
+export interface ProjectEventRule extends EventRuleIdentity {
+  source: 'plane' | 'ntfy';
+  channelId: string;
+  project: string;
+  events: ProjectPlaneEvent[];
+  agentId?: string;
+  repository?: string;
+  baseBranch?: string;
+  args?: string[];
+}
+
+export interface ProjectEventDraft {
+  id?: string;
+  revision?: string;
+  name: string;
+  enabled: boolean;
+  channelId: string;
+  project: string;
+  events: ProjectPlaneEvent[];
+  agentId: string;
+  repository: string;
+  baseBranch?: string;
+  args?: string[];
   instructions: string;
+}
+
+export interface EventProjectChoice {
+  project: string;
+  label: string;
 }
 
 export interface AutomationRuleStatus {
@@ -43,6 +79,8 @@ export interface AutomationRuleStatus {
   name?: string;
   enabled?: boolean;
   error?: string;
+  projectRule?: ProjectEventRule;
+  revision?: string;
 }
 
 export interface AutomationRulesSnapshot {
@@ -52,7 +90,7 @@ export interface AutomationRulesSnapshot {
 }
 
 export interface LoadedAutomationRule extends AutomationRuleStatus {
-  rule?: AutomationRule;
+  rule?: AutomationRule | ProjectEventRule;
   modifiedAt?: number;
 }
 
@@ -109,13 +147,24 @@ function absolutePath(value: unknown, name: string): string {
   return path.normalize(result);
 }
 
-export function parseAutomationRule(source: string): AutomationRule {
+export function parseAutomationRule(source: string): AutomationRule | ProjectEventRule {
   const parts = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/.exec(source);
   if (!parts) throw new Error('Markdown 文件需要以 --- 包围的 YAML 文件头');
   const config = fields(load(parts[1], { schema: JSON_SCHEMA }), '文件头', [
-    'id', 'name', 'enabled', 'agent', 'when', 'workingDirectory', 'reportFile', 'delivery',
+    'id', 'name', 'enabled', 'agent', 'when', 'workingDirectory', 'reportFile', 'delivery', 'agentId', 'repository', 'baseBranch', 'args',
   ]);
   if (typeof config.enabled !== 'boolean') throw new Error('enabled 必须是 true 或 false');
+  const identity = {
+    id: field(config.id, 'id', /^[a-z0-9][a-z0-9-]{0,63}$/),
+    name: field(config.name, '规则名称', /^[^\r\n]{1,80}$/),
+    enabled: config.enabled,
+    agent: field(config.agent, '本地 AI 程序', /^[^\r\n]{1,80}$/),
+    instructions: field(parts[2], '提示词'),
+  };
+  if (object(config.when).source !== undefined) return parseProjectRule(identity, config);
+  if (['agentId', 'repository', 'baseBranch', 'args'].some(key => config[key] !== undefined)) {
+    throw new Error('项目事件规则需要指定 when.source');
+  }
   const when = fields(config.when, 'when', ['workspace', 'projectId', 'events', 'labelId', 'titleContains', 'assigneeId']);
   const events = when.events;
   if (!Array.isArray(events) || !events.length || !events.every(event => (EVENTS as readonly unknown[]).includes(event))) {
@@ -129,10 +178,7 @@ export function parseAutomationRule(source: string): AutomationRule {
   const choices = [config.workingDirectory, config.reportFile, config.delivery].filter(value => value !== undefined);
   if (choices.length !== 1) throw new Error('请选择 workingDirectory、reportFile 或 delivery 中的一项');
   const rule: AutomationRule = {
-    id: field(config.id, 'id', /^[a-z0-9][a-z0-9-]{0,63}$/),
-    name: field(config.name, 'name', /^[^\r\n]{1,80}$/),
-    enabled: config.enabled,
-    agent: field(config.agent, 'agent', /^[^\r\n]{1,80}$/),
+    ...identity,
     when: {
       workspace: field(when.workspace, 'when.workspace', /^[\w-]+$/),
       projectId: field(when.projectId, 'when.projectId', UUID).toLowerCase(),
@@ -141,7 +187,6 @@ export function parseAutomationRule(source: string): AutomationRule {
       titleContains: when.titleContains === undefined ? undefined : field(when.titleContains, 'when.titleContains'),
       assigneeId,
     },
-    instructions: field(parts[2], '操作说明'),
   };
   if (config.workingDirectory !== undefined) rule.workingDirectory = absolutePath(config.workingDirectory, 'workingDirectory');
   if (config.reportFile !== undefined) {
@@ -167,6 +212,49 @@ export function parseAutomationRule(source: string): AutomationRule {
   return rule;
 }
 
+function parseProjectRule(identity: EventRuleIdentity, config: Record<string, unknown>): ProjectEventRule {
+  const when = fields(config.when, 'when', ['source', 'channelId', 'project', 'events']);
+  const source = when.source;
+  if (source !== 'plane' && source !== 'ntfy') throw new Error('请选择 Plane 或 ntfy 来源');
+  if (['workingDirectory', 'reportFile', 'delivery'].some(key => config[key] !== undefined)) {
+    throw new Error('项目事件规则通过 repository 指定仓库');
+  }
+  const events = when.events ?? [];
+  if (!Array.isArray(events) || !events.every(event => EVENTS.slice(0, 3).includes(event)) || (source === 'ntfy' && events.length)) {
+    throw new Error('工单事件筛选无效');
+  }
+  const args = config.args;
+  if (args !== undefined && (!Array.isArray(args) || args.length > 64
+    || !args.every(arg => typeof arg === 'string' && arg.length <= 4096 && !/[\0\r\n]/.test(arg)))) {
+    throw new Error('运行参数最多 64 项，每行填写一项参数');
+  }
+  const repository = config.repository === undefined ? undefined : absolutePath(config.repository, 'Git 仓库');
+  const baseBranch = config.baseBranch === undefined ? undefined : field(config.baseBranch, '基线分支', /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,127}$/);
+  if (baseBranch && !repository) throw new Error('请先选择 Git 仓库');
+  const project = field(when.project, source === 'plane' ? 'Plane 项目 ID' : '项目名称', source === 'plane' ? UUID : /^[^\r\n]{1,160}$/);
+  return {
+    ...identity, source, channelId: field(when.channelId, '通知来源'), project: source === 'plane' ? project.toLowerCase() : project,
+    events: [...new Set(events)] as ProjectPlaneEvent[],
+    agentId: config.agentId === undefined ? undefined : field(config.agentId, 'AI 程序 ID'),
+    repository, baseBranch, args,
+  };
+}
+
+export function projectRuleMarkdown(draft: ProjectEventDraft, id: string, source: ProjectEventRule['source'], agent: string): string {
+  const header = dump({
+    id, name: draft.name, enabled: draft.enabled, agent, agentId: draft.agentId,
+    when: { source, channelId: draft.channelId, project: draft.project, events: source === 'plane' ? draft.events : undefined },
+    repository: draft.repository || undefined, baseBranch: draft.repository ? draft.baseBranch : undefined, args: draft.args,
+  }, { schema: JSON_SCHEMA, noRefs: true, lineWidth: -1 });
+  const markdown = `---\n${header}---\n${draft.instructions ?? ''}\n`;
+  if (Buffer.byteLength(markdown) > MAX_RULE_BYTES) throw new Error('规则文件不得超过 64 KB');
+  return markdown;
+}
+
+export function ruleRevision(markdown: string): string {
+  return createHash('sha256').update(markdown).digest('hex');
+}
+
 export async function readAutomationRules(directory: string): Promise<LoadedAutomationRule[]> {
   const entries = await fs.readdir(directory, { withFileTypes: true }).catch(error => {
     if (error.code === 'ENOENT') return [];
@@ -182,8 +270,12 @@ export async function readAutomationRules(directory: string): Promise<LoadedAuto
         handle = await fs.open(file, 'r');
         const stat = await handle.stat();
         if (stat.size > MAX_RULE_BYTES) throw new Error('规则文件不得超过 64 KB');
-        const rule = parseAutomationRule(await handle.readFile('utf8'));
-        return { file: entry.name, id: rule.id, name: rule.name, enabled: rule.enabled, rule, modifiedAt: stat.mtimeMs };
+        const markdown = await handle.readFile('utf8');
+        const rule = parseAutomationRule(markdown);
+        return {
+          file: entry.name, id: rule.id, name: rule.name, enabled: rule.enabled, rule, modifiedAt: stat.mtimeMs,
+          ...(rule.source ? { projectRule: rule, revision: ruleRevision(markdown) } : {}),
+        };
       } catch (error) {
         return { file: entry.name, error: error instanceof Error ? error.message : String(error) };
       } finally {
@@ -195,6 +287,39 @@ export async function readAutomationRules(directory: string): Promise<LoadedAuto
   return loaded.map(entry => entry.id && (counts.get(entry.id) ?? 0) > 1
     ? { file: entry.file, id: entry.id, name: entry.name, error: `规则 ID 重复：${entry.id}` }
     : entry);
+}
+
+export function ntfyProject(notification: AppNotification): string {
+  return text(notification.metadata?.project?.name) || text(notification.metadata?.tmux?.sourceProject);
+}
+
+export function matchesNtfyProject(project: string, notification: AppNotification): boolean {
+  const name = ntfyProject(notification);
+  const query = project.toLowerCase();
+  return name ? name.toLowerCase() === query : `${notification.title}\n${notification.message}`.toLowerCase().includes(query);
+}
+
+export function getEventProjectChoices(notifications: AppNotification[]): EventProjectChoice[] {
+  const choices = new Map<string, string>();
+  for (const notification of notifications) {
+    const plane = notification.metadata?.plane;
+    if (!plane) {
+      const project = ntfyProject(notification);
+      if (project) choices.set(project, project);
+      continue;
+    }
+    const project = uuid(plane.projectId);
+    if (!project) continue;
+    let projectName = '';
+    try {
+      const data = object(object(JSON.parse(plane.rawPayload)).data);
+      const details = object(data.project ?? object(data.issue).project);
+      projectName = text(details.name) || text(details.identifier);
+    } catch { /* The normalized project ID can still be used. */ }
+    const label = projectName || plane.issueIdentifier?.replace(/-\d+$/, '');
+    if (!choices.has(project) || label) choices.set(project, label || notification.title);
+  }
+  return [...choices].map(([project, label]) => ({ project, label })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 export function memberIds(value: unknown): string[] | undefined {

@@ -131,8 +131,7 @@ if (prompt === 'Confirm the selected model') {
     }
     const programs = await page.evaluate(() => window.api.localAi.list());
     assert.equal(programs.find(program => program.id === 'agent').model, MODEL);
-    await page.getByRole('button', { name: '工作流', exact: true }).click();
-    await page.getByRole('button', { name: '自动化', exact: true }).click();
+    await page.getByRole('button', { name: '事件自动化', exact: true }).click();
     await page.getByText('已启用', { exact: true }).first().waitFor();
     return page;
   };

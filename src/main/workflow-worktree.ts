@@ -6,6 +6,10 @@ import type { WorkflowExecutionContext, WorkflowRepository, WorkflowRunInput } f
 
 const execFileAsync = promisify(execFile);
 
+export async function verifyWorkflowBase(repository: string, baseBranch: string, signal?: AbortSignal): Promise<void> {
+  await execFileAsync('git', ['-C', repository, 'rev-parse', '--verify', '--end-of-options', `${baseBranch}^{commit}`], { signal });
+}
+
 export async function createWorkflowContexts(input: {
   repositories: WorkflowRepository[];
   runInput: WorkflowRunInput;
@@ -30,7 +34,7 @@ export async function createWorkflowContexts(input: {
       const context = { repositoryAlias: repository.alias, projectId: repository.projectId, baseBranch, branch, directory };
       if (!input.reuseExisting || !await hasWorkflowContext(context, input.signal)) {
         const options = { signal: input.signal };
-        await execFileAsync('git', ['-C', repository.projectId, 'rev-parse', '--verify', '--end-of-options', baseBranch], options);
+        await verifyWorkflowBase(repository.projectId, baseBranch, input.signal);
         await execFileAsync('git', ['-C', repository.projectId, 'worktree', 'add', '-b', branch, directory, baseBranch], options);
       }
       contexts.push(context);

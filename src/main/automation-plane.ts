@@ -1,6 +1,6 @@
 import { safeStorage } from 'electron';
 import type { Channel } from './notification-types';
-import type { AutomationRunContext } from './automation-types';
+import type { PlaneAutomationRunContext } from './automation-types';
 import { object, uuid, workItemContent } from './automation-rules';
 import { safeWebUrl } from './notification-core';
 
@@ -10,7 +10,7 @@ export function planeAutomationBaseUrl(channel: Channel): string | undefined {
   return safeWebUrl(channel.planeBaseUrl)?.replace(/\/+$/, '');
 }
 
-export type PlaneIssueLocation = Pick<AutomationRunContext, 'channelId' | 'baseUrl' | 'workspace' | 'projectId' | 'issueId'>;
+export type PlaneIssueLocation = Pick<PlaneAutomationRunContext, 'channelId' | 'baseUrl' | 'workspace' | 'projectId' | 'issueId'>;
 
 export function planeIssueLocation(channel: Channel, workspace: string, projectId: string, issueId: string): PlaneIssueLocation | null {
   const baseUrl = planeAutomationBaseUrl(channel);
@@ -36,7 +36,7 @@ export class AutomationPlaneClient {
     return data;
   }
 
-  async requireAssignee(issue: AutomationRunContext, signal: AbortSignal): Promise<Record<string, unknown>> {
+  async requireAssignee(issue: PlaneAutomationRunContext, signal: AbortSignal): Promise<Record<string, unknown>> {
     const data = await this.read(issue, signal);
     if (!workItemContent(data).assignees?.includes(issue.delivery!.assigneeId)) {
       throw new Error('Plane 任务当前未分配给规则指定的账号');
@@ -44,7 +44,7 @@ export class AutomationPlaneClient {
     return data;
   }
 
-  async comment(issue: AutomationRunContext, pr: string, signal: AbortSignal): Promise<void> {
+  async comment(issue: PlaneAutomationRunContext, pr: string, signal: AbortSignal): Promise<void> {
     await this.requireAssignee(issue, signal);
     const message = `Noty 已提交 PR：${pr}`;
     let query = '?per_page=100';
@@ -69,7 +69,7 @@ export class AutomationPlaneClient {
     });
   }
 
-  async updateState(issue: AutomationRunContext, signal: AbortSignal): Promise<void> {
+  async updateState(issue: PlaneAutomationRunContext, signal: AbortSignal): Promise<void> {
     const current = await this.requireAssignee(issue, signal);
     const target = issue.delivery!.stateId;
     if ((uuid(current.state) || uuid(object(current.state).id)) === target) return;

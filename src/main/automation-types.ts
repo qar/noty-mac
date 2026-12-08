@@ -1,9 +1,15 @@
 import type { AutomationDelivery, WorkItemContent } from './automation-rules';
 
-export interface AutomationRunContext {
+interface AutomationRunOptions {
   ruleId: string;
   key: string;
   channelId: string;
+  args?: string[];
+  worktreesDirectory?: string;
+}
+
+export interface PlaneAutomationRunContext extends AutomationRunOptions {
+  source?: undefined;
   baseUrl: string;
   workspace: string;
   projectId: string;
@@ -16,3 +22,12 @@ export interface AutomationRunContext {
   reportFile?: string;
   delivery?: AutomationDelivery & { assigneeId: string; worktreesDirectory: string };
 }
+
+export interface NtfyAutomationRunContext extends AutomationRunOptions {
+  source: 'ntfy';
+  project: string;
+  title: string;
+  message: string;
+}
+
+export type AutomationRunContext = PlaneAutomationRunContext | NtfyAutomationRunContext;

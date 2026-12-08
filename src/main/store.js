@@ -5,7 +5,7 @@ const schema = {
     type: 'object',
     default: { view: 'dashboard', pinned: false },
     properties: {
-      view: { type: 'string', enum: ['dashboard', 'workspace', 'workflow', 'settings', 'notifications'] },
+      view: { type: 'string', enum: ['dashboard', 'workspace', 'workflow', 'automation', 'settings', 'notifications'] },
       pinned: { type: 'boolean' },
       ...Object.fromEntries(['reminderBounds', 'workspaceBounds'].map(key => [key, {
         type: 'object',
