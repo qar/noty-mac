@@ -10,6 +10,19 @@ module.exports = function notificationRepository(state) {
     async findNtfy(channelId, ntfyId) {
       return structuredClone(state.notifications.find(item => item.channelId === channelId && item.ntfyId === ntfyId));
     },
+    async hasNtfyDelivery(channelId, ntfyId) {
+      return state.ignoredNtfy?.some(item => item.channelId === channelId && item.ntfyId === ntfyId) ?? false;
+    },
+    async ignoredNtfyTimestamp(channelId) {
+      return Math.max(0, ...(state.ignoredNtfy || []).filter(item => item.channelId === channelId).map(item => item.timestamp));
+    },
+    async discardNtfy(item, existingId) {
+      (state.ignoredNtfy ??= []).push(item);
+      const index = state.notifications.findIndex(existing => existing.id === existingId);
+      if (index === -1) return false;
+      state.notifications.splice(index, 1);
+      return true;
+    },
     async insert(item) {
       const duplicate = state.notifications.some(existing => existing.id === item.id || existing.channelId === item.channelId
         && (item.ntfyId && existing.ntfyId === item.ntfyId || item.metadata?.plane?.deliveryId

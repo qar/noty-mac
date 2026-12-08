@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, BellPlus, Clock3, ExternalLink, Folder, GitBranch, Inbox, PanelRightOpen, Pin, PinOff, RotateCcw, Settings, Terminal, UserRound } from 'lucide-react';
 import type { AppNotification, Channel } from '../main/notification-types';
 import { isPendingNotification, notificationDisplayTitle, planeCommentPreview, tmuxSourceProject } from '../main/notification-core';
-import { groupNotifications, notificationGroupKey } from '../main/notification-groups';
+import { groupNotifications } from '../main/notification-groups';
 import './renderer-api';
 
 type View = 'active' | 'history';
@@ -98,9 +98,15 @@ export function NotificationList({ desktop = false }: { desktop?: boolean }) {
   };
 
   const pending = notifications.filter(isPendingNotification);
-  const pendingGroups = groupNotifications(pending);
-  const visible = notifications.filter(item => isPendingNotification(item) === (view === 'active'));
-  const groups = view === 'active' ? pendingGroups : groupNotifications(visible);
+  const groupedNotifications = useMemo(() => groupNotifications(notifications), [notifications]);
+  const pendingGroupCount = groupedNotifications.filter(group => group.items.some(isPendingNotification)).length;
+  const groups = groupedNotifications.flatMap(({ key, items }) => {
+    const visible = items.filter(item => isPendingNotification(item) === (view === 'active'));
+    if (!visible.length) return [];
+    const head = visible[0];
+    const related = view === 'active' ? items.filter(item => item.id !== head.id) : visible.slice(1);
+    return [{ key, head, related, visible }];
+  }).sort((a, b) => b.head.timestamp - a.head.timestamp);
 
   const renderItem = (item: AppNotification, group: AppNotification[], groupHead = true) => {
     const plane = item.type === 'plane';
@@ -179,24 +185,24 @@ export function NotificationList({ desktop = false }: { desktop?: boolean }) {
         {desktop
           ? <button className="icon-btn" title={pinned ? '取消置顶' : '窗口置顶'} aria-label="窗口置顶" aria-pressed={pinned} disabled={Boolean(busy)} onClick={() => void perform('pin', async () => setPinned(await window.api.desktop.setPinned(!pinned)))}>{pinned ? <PinOff /> : <Pin />}</button>
           : <button className="icon-btn" title="在主窗口查看" aria-label="在主窗口查看" onClick={() => window.api.openNotifications()}><PanelRightOpen /></button>}
-        {view === 'active' ? <button className="icon-btn" title="收起全部提醒" aria-label="收起全部提醒" disabled={Boolean(busy) || !pending.length} onClick={() => setDismissAll({ ids: pending.map(item => item.id), groupCount: pendingGroups.length })}><Archive /></button> : null}
+        {view === 'active' ? <button className="icon-btn" title="收起全部提醒" aria-label="收起全部提醒" disabled={Boolean(busy) || !pending.length} onClick={() => setDismissAll({ ids: pending.map(item => item.id), groupCount: pendingGroupCount })}><Archive /></button> : null}
         <button className="icon-btn" title="新建通知" aria-label="新建通知" onClick={() => window.api.openNotificationSettings()}><BellPlus /></button>
         <button className="icon-btn" title="设置" aria-label="设置" onClick={() => window.api.openSettings()}><Settings /></button>
       </div>
     </header>
     <nav className="notification-tabs" aria-label="提醒视图">
       {([
-        ['active', `提醒 ${pendingGroups.length}`], ['history', '历史'],
+        ['active', `提醒 ${pendingGroupCount}`], ['history', '历史'],
       ] as const).map(([key, label]) => <button key={key} aria-pressed={view === key} onClick={() => { setView(key); setError(''); }}>{label}</button>)}
     </nav>
     {error ? <div className="notification-error" role="alert">{error}<button className="icon-btn" title="重试载入" aria-label="重试载入" onClick={() => { setError(''); void refresh(); }}><RotateCcw /></button></div> : null}
     <main className="notification-list" aria-label="提醒列表">
       {!groups.length ? <div className="empty-state"><Inbox size={28} /><p>{loading ? '正在载入提醒' : view === 'history' ? '暂无历史提醒' : '暂无新提醒'}</p></div> : null}
-      {groups.map(group => <section className="notification-group" key={notificationGroupKey(group[0])}>
-        {renderItem(group[0], group)}
-        {group.length > 1 ? <details className="notification-group-history">
-          <summary>较早消息（{group.length - 1}）</summary>
-          {group.slice(1).map(item => renderItem(item, group, false))}
+      {groups.map(({ key, head, related, visible }) => <section className="notification-group" key={key}>
+        {renderItem(head, visible)}
+        {related.length ? <details className="notification-group-history">
+          <summary>相关提醒（{related.length}）</summary>
+          {related.map(item => renderItem(item, isPendingNotification(item) === (view === 'active') ? visible : [item], false))}
         </details> : null}
       </section>)}
     </main>

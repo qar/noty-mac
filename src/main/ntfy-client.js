@@ -230,8 +230,9 @@ class NtfyClient extends EventEmitter {
 
     try {
       const channelNotifications = await this.notifications.list({ channelId: channel.id });
+      const ignoredTimestamp = channel.type === 'plane' ? await this.notifications.ignoredNtfyTimestamp(channel.id) : 0;
       if (controller.signal.aborted || this.connections.get(channel.id) !== controller) return;
-      const lastTimestamp = channelNotifications.reduce((latest, item) => Math.max(latest, item.timestamp), 0);
+      const lastTimestamp = channelNotifications.reduce((latest, item) => Math.max(latest, item.timestamp), ignoredTimestamp);
       const sinceTimestamp = lastTimestamp >= 1e12 ? Math.floor(lastTimestamp / 1000) : lastTimestamp;
       const needsRecovery = channel.type === 'plane' && channelNotifications.some(item =>
         item.metadata?.plane?.parseError || item.metadata?.plane?.attachment?.status === 'error');
@@ -302,6 +303,7 @@ class NtfyClient extends EventEmitter {
     if (channel.type !== 'plane' || !data.attachment?.url) return this.handleNotification(channel, data);
     const existing = await this.notifications.findNtfy(channel.id, data.id);
     if (existing?.metadata?.plane?.attachment?.status === 'loaded') return;
+    if (!existing && await this.notifications.hasNtfyDelivery(channel.id, data.id)) return;
     const attachment = {
       url: data.attachment.url,
       name: data.attachment.name || 'attachment.json',
@@ -334,6 +336,20 @@ class NtfyClient extends EventEmitter {
     });
   }
 
+  async isOwnPlaneEvent(channel, plane) {
+    if (!plane.actorId || plane.parseError || plane.attachment?.status === 'error') return false;
+    const currentChannel = store.get('channels').find(source => source.id === channel.id);
+    if (!currentChannel?.encryptedPlaneApiKey) return false;
+    try {
+      const client = this.planeDetails;
+      const key = safeStorage.decryptString(Buffer.from(currentChannel.encryptedPlaneApiKey, 'base64'));
+      const userId = await client.currentUserId(currentChannel, key);
+      return this.planeDetails === client && userId === plane.actorId;
+    } catch {
+      return false;
+    }
+  }
+
   async handleNotification(channel, data, attachment) {
     if (this.stopping) return;
     // 去重：ntfy 消息 ID 已存在则跳过
@@ -347,6 +363,7 @@ class NtfyClient extends EventEmitter {
     const normalizedTimestamp = rawTimestamp < 1e12 ? rawTimestamp * 1000 : rawTimestamp;
 
     const type = channel.type || 'tmux-agent';
+    if (type === 'plane' && !existing && await this.notifications.hasNtfyDelivery(channel.id, data.id)) return;
     const plane = type === 'plane'
       ? normalizePlaneNotification(channel, data.message || '', data.click)
       : null;
@@ -360,17 +377,8 @@ class NtfyClient extends EventEmitter {
         delete metadata.plane.parseError;
       }
     }
-    // Repairs keep the local identity and explicit acknowledgement/completion.
-    if (existing) {
-      Object.assign(existing, { title: plane.title, message: plane.message, metadata });
-      await this.notifications.updateContent([existing]);
-      this.emit('notification-updated', existing);
-      await this.refreshPlaneNotifications();
-      return;
-    }
-
     const notification = {
-      id: generateId(),
+      id: existing?.id || generateId(),
       ntfyId: data.id || null,
       channelId: channel.id,
       type,
@@ -383,6 +391,23 @@ class NtfyClient extends EventEmitter {
 
     if (metadata) {
       notification.metadata = metadata;
+    }
+    const ignore = plane && await this.isOwnPlaneEvent(channel, metadata.plane);
+    if (this.stopping) return;
+    if (ignore) {
+      if (await this.notifications.discardNtfy(notification, existing?.id)) {
+        this.systemNotifications.get(notification.id)?.close();
+        this.emit('notification-updated');
+      }
+      return;
+    }
+    // Repairs keep the local identity and explicit acknowledgement/completion.
+    if (existing) {
+      Object.assign(existing, { title: plane.title, message: plane.message, metadata });
+      await this.notifications.updateContent([existing]);
+      this.emit('notification-updated', existing);
+      await this.refreshPlaneNotifications();
+      return;
     }
     if (!await this.notifications.insert(notification)) return;
     if (this.stopping) return;
