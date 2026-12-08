@@ -58,6 +58,7 @@ const schema = {
         id: { type: 'string' },
         name: { type: 'string' },
         executable: { type: 'string' },
+        model: { type: 'string' },
         args: { type: 'array', items: { type: 'string' } },
         promptMode: { type: 'string', enum: ['argument', 'stdin', 'none'] },
         workingDirectory: { type: 'string' },

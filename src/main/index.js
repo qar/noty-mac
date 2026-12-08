@@ -532,7 +532,7 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--show-notifications')) {
     openNotificationsView();
   } else if (process.argv.includes('--show-main-window')) {
-    openMainWindow();
+    openMainInterface();
   }
   await updateTrayIcon();
 
@@ -695,9 +695,7 @@ function buildTrayContextMenu() {
     },
     {
       label: '打开主界面',
-      click: () => {
-        openMainWindow();
-      }
+      click: openMainInterface
     },
     { type: 'separator' },
     syncItem,
@@ -747,6 +745,18 @@ async function updateTrayIcon() {
 }
 
 let requestedSettingsTab = 'general';
+
+function openMainInterface() {
+  const fromReminders = getMainWindowView() === 'notifications';
+  if (fromReminders) setMainWindowView('dashboard');
+  const window = openMainWindow();
+  if (!fromReminders) return;
+  const navigate = () => {
+    if (!window.isDestroyed()) window.webContents.send('dashboard:navigate', 'dashboard');
+  };
+  if (window.webContents.isLoadingMainFrame()) window.webContents.once('did-finish-load', navigate);
+  else navigate();
+}
 
 function openSettingsView(tab = 'general') {
   requestedSettingsTab = tab;

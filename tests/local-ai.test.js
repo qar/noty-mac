@@ -54,9 +54,38 @@ test('builds argument arrays without changing quotes, newlines, or Unicode', () 
   );
 });
 
+test('uses the selected model once for Codex and preserves arguments after the option delimiter', () => {
+  const legacy = program({
+    executable: '/opt/homebrew/bin/codex',
+    args: ['exec', '-m', 'old', '--model=other', '-mthird', '--ephemeral', '-', '--', '--model', 'positional'],
+    promptMode: 'stdin',
+  });
+  assert.deepEqual(buildLocalAiArguments(normalizeLocalAiProgram(legacy), 'prompt'), legacy.args);
+  const configured = normalizeLocalAiProgram({ ...legacy, model: ' provider/model-v2 ' });
+  assert.deepEqual(buildLocalAiArguments(configured, 'prompt'), [
+    'exec', '--model', 'provider/model-v2', '--ephemeral', '-', '--', '--model', 'positional',
+  ]);
+});
+
+test('uses the CLI model convention for Claude, Gemini, and Ollama', () => {
+  for (const executable of ['claude', 'gemini']) {
+    const configured = normalizeLocalAiProgram(program({ executable, model: 'selected', args: ['-p', '{{prompt}}'] }));
+    assert.deepEqual(buildLocalAiArguments(configured, 'hello'), ['--model', 'selected', '-p', 'hello']);
+  }
+  const ollama = normalizeLocalAiProgram(program({ executable: 'ollama', model: 'qwen3:8b', args: ['run', 'llama3.2', '{{prompt}}'] }));
+  assert.deepEqual(buildLocalAiArguments(ollama, 'hello'), ['run', 'qwen3:8b', 'hello']);
+});
+
+test('allows custom model argument positions without recursively expanding the prompt', () => {
+  const configured = normalizeLocalAiProgram(program({ model: 'custom/model', args: ['--engine={{model}}', '{{prompt}}'] }));
+  assert.deepEqual(buildLocalAiArguments(configured, 'Keep {{model}} literal'), ['--engine=custom/model', 'Keep {{model}} literal']);
+  assert.throws(() => normalizeLocalAiProgram(program({ model: 'custom/model' })), /\{\{model\}\}/);
+});
+
 test('normalizes configuration and rejects duplicate or invalid environment keys', () => {
   const normalized = normalizeLocalAiProgram(program({ timeoutMs: 1000 }));
   assert.equal(normalized.name, 'Test AI');
+  assert.equal(normalized.model, '');
   assert.throws(
     () => normalizeLocalAiProgram(program({ environment: [
       { key: 'TOKEN', value: 'one', secret: true },

@@ -14,6 +14,7 @@ const USER = '36aac5cb-be10-411d-bd5f-729c5fbfe51d';
 const STATE = '54aac5cb-be10-411d-bd5f-729c5fbfe51d';
 const LABEL = '94aac5cb-be10-411d-bd5f-729c5fbfe51d';
 const PR = 'https://github.com/acme/sensor/pull/42';
+const MODEL = 'fixture/provider-model';
 
 test('Plane automation runs in the background and recovers GitHub and Plane writebacks', { timeout: 75_000 }, async t => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'noty-automation-ui-')));
@@ -26,6 +27,7 @@ test('Plane automation runs in the background and recovers GitHub and Plane writ
   const report = path.join(root, 'weekly.md');
   const requestLog = path.join(root, 'github.json');
   let application;
+  let configured = false;
   const plane = await planeServer();
   t.after(async () => {
     if (application) await application.close();
@@ -71,8 +73,14 @@ if (args[1] === 'list') {
   const agent = path.join(bin, 'test-agent');
   await executable(agent, `#!${process.execPath}
 const fs = require('node:fs');
+if (process.argv[2] !== '--model' || process.argv[3] !== '${MODEL}') {
+  console.error('The local AI program did not receive the selected model');
+  process.exit(2);
+}
 const prompt = fs.readFileSync(0, 'utf8');
-if (prompt.includes('NOTY_READY_FOR_PR')) {
+if (prompt === 'Confirm the selected model') {
+  console.log(process.argv[3]);
+} else if (prompt.includes('NOTY_READY_FOR_PR')) {
   fs.writeFileSync('sensor.js', 'exports.measure = () => 21;\\n');
   console.log('Verified\\nNOTY_READY_FOR_PR');
 } else if (prompt.includes('latest progress')) {
@@ -92,8 +100,9 @@ if (prompt.includes('NOTY_READY_FOR_PR')) {
     channels: [{ id: 'plane', name: 'Plane', type: 'plane', url: `${plane.url}/topic`, planeBaseUrl: plane.url,
       planeWorkspaceSlug: 'test', encryptedPlaneApiKey: Buffer.from('fixture-key').toString('base64') }],
     settings: { soundEnabled: false, worktreesDirectory: worktrees },
+    desktopWindow: { view: 'notifications', pinned: false },
     localAiPrograms: [{
-      id: 'agent', name: 'Test Agent', executable: agent, args: [], versionArgs: [],
+      id: 'agent', name: 'Test Agent', executable: agent, args: ['--model', '{{model}}'], versionArgs: [],
       enabled: true, promptMode: 'stdin', workingDirectory: '', timeoutMs: 10_000,
       environment: [], proxy: { mode: 'inherit', httpProxy: '', httpsProxy: '', allProxy: '', noProxy: '' },
     }],
@@ -106,6 +115,22 @@ if (prompt.includes('NOTY_READY_FOR_PR')) {
     });
     const page = await application.firstWindow({ timeout: 10_000 });
     await plane.ready();
+    if (!configured) {
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      await page.getByRole('button', { name: '本地 AI', exact: true }).click();
+      await page.getByRole('textbox', { name: '模型（可选）', exact: true }).fill(MODEL);
+      await page.getByRole('button', { name: '保存', exact: true }).click();
+      await page.getByText('配置已保存', { exact: true }).waitFor();
+      const testPanel = page.locator('section.local-ai-test');
+      await testPanel.locator('textarea').fill('Confirm the selected model');
+      await testPanel.getByRole('button', { name: '运行测试', exact: true }).click();
+      await testPanel.getByText('退出码 0', { exact: true }).waitFor();
+      assert.equal((await testPanel.getByRole('tabpanel').textContent()).trim(), MODEL);
+      await page.getByRole('button', { name: '返回总览', exact: true }).click();
+      configured = true;
+    }
+    const programs = await page.evaluate(() => window.api.localAi.list());
+    assert.equal(programs.find(program => program.id === 'agent').model, MODEL);
     await page.getByRole('button', { name: '工作流', exact: true }).click();
     await page.getByRole('button', { name: '自动化', exact: true }).click();
     await page.getByText('已启用', { exact: true }).first().waitFor();

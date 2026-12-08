@@ -8,6 +8,7 @@ import type {
 } from './local-ai-types';
 
 export const LOCAL_AI_PROMPT_PLACEHOLDER = '{{prompt}}';
+const MODEL_PLACEHOLDER = '{{model}}';
 export const LOCAL_AI_DEFAULT_TIMEOUT_MS = 60_000;
 export const LOCAL_AI_MAX_TIMEOUT_MS = 30 * 60_000;
 export const LOCAL_AI_MAX_OUTPUT_CHARS = 256 * 1024;
@@ -65,6 +66,8 @@ export function normalizeLocalAiProgram(
   const id = expectedId ?? requiredText(value.id, '程序 ID', 128);
   const name = requiredText(value.name, '显示名称', 80);
   const executable = requiredText(value.executable, '可执行命令', MAX_TEXT_LENGTH);
+  const model = value.model === undefined ? '' : optionalText(value.model, '模型', 256).trim();
+  if (model.startsWith('-') || /[\r\n]/.test(model)) throw new LocalAiValidationError('模型名称无效');
   const args = stringArray(value.args, '运行参数');
   const versionArgs = stringArray(value.versionArgs, '检测参数');
   const promptMode = value.promptMode;
@@ -87,10 +90,11 @@ export function normalizeLocalAiProgram(
     throw new LocalAiValidationError('启用状态无效');
   }
 
-  return {
+  const program: LocalAiProgram = {
     id,
     name,
     executable,
+    model,
     args,
     promptMode: promptMode as LocalAiProgram['promptMode'],
     workingDirectory,
@@ -100,23 +104,50 @@ export function normalizeLocalAiProgram(
     enabled: value.enabled,
     versionArgs,
   };
+  if (model) argumentsWithModel(program);
+  return program;
 }
 
 export function buildLocalAiArguments(
   program: LocalAiProgram,
   prompt: string
 ): string[] {
-  if (program.promptMode !== 'argument') return [...program.args];
-
-  const args = program.args.map((argument) =>
-    argument.split(LOCAL_AI_PROMPT_PLACEHOLDER).join(prompt)
-  );
-
-  if (!program.args.some((argument) => argument.includes(LOCAL_AI_PROMPT_PLACEHOLDER))) {
+  const template = argumentsWithModel(program);
+  const usePromptArgument = program.promptMode === 'argument';
+  const args = template.map(argument => argument.replace(/\{\{(?:model|prompt)\}\}/g, placeholder => {
+    if (placeholder === MODEL_PLACEHOLDER) return program.model || placeholder;
+    return usePromptArgument ? prompt : placeholder;
+  }));
+  if (usePromptArgument && !template.some(argument => argument.includes(LOCAL_AI_PROMPT_PLACEHOLDER))) {
     args.push(prompt);
   }
-
   return args;
+}
+
+function argumentsWithModel({ executable, args, model }: LocalAiProgram): string[] {
+  if (!model || args.some(argument => argument.includes(MODEL_PLACEHOLDER))) return args;
+  const command = path.basename(executable);
+  if (command === 'ollama' && args[0] === 'run' && args[1] && !args[1].startsWith('-') && args[1] !== LOCAL_AI_PROMPT_PLACEHOLDER) {
+    return ['run', MODEL_PLACEHOLDER, ...args.slice(2)];
+  }
+  if (command !== 'codex' && command !== 'claude' && command !== 'gemini') {
+    throw new LocalAiValidationError('请在运行参数中用 {{model}} 指定模型的位置');
+  }
+
+  const delimiter = args.indexOf('--');
+  const end = delimiter < 0 ? args.length : delimiter;
+  const options: string[] = [];
+  for (let index = 0; index < end; index += 1) {
+    const option = args[index];
+    if (option === '--model' || (command !== 'claude' && option === '-m')) {
+      if (index + 1 < end && !args[index + 1].startsWith('-')) index += 1;
+    } else if (!option.startsWith('--model=') && !(command !== 'claude' && option.startsWith('-m'))) {
+      options.push(option);
+    }
+  }
+  const position = command === 'codex' && options[0] === 'exec' ? 1 : 0;
+  options.splice(position, 0, '--model', MODEL_PLACEHOLDER);
+  return options.concat(args.slice(end));
 }
 
 export function buildLocalAiEnvironment(

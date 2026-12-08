@@ -373,6 +373,7 @@ export class LocalAiService {
 function createTemplate(templateId: LocalAiTemplateId, id: string): LocalAiProgram {
   const common = {
     id,
+    model: '',
     workingDirectory: '',
     environment: [],
     proxy: {
