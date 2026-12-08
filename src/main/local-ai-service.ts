@@ -373,6 +373,7 @@ export class LocalAiService {
 function createTemplate(templateId: LocalAiTemplateId, id: string): LocalAiProgram {
   const common = {
     id,
+    model: '',
     workingDirectory: '',
     environment: [],
     proxy: {
@@ -405,8 +406,8 @@ function createTemplate(templateId: LocalAiTemplateId, id: string): LocalAiProgr
       ...common,
       name: 'Codex CLI',
       executable: 'codex',
-      args: ['exec', '{{prompt}}'],
-      promptMode: 'argument',
+      args: ['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '-'],
+      promptMode: 'stdin',
     },
     gemini: {
       ...common,

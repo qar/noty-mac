@@ -254,6 +254,7 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
 
 .workflow-toolbar h1 { font-size: var(--fs-title); }
 .workflow-definitions { padding: var(--space-2); }
+.workflow-automations { padding-bottom: var(--space-2); margin-bottom: var(--space-2); border-bottom: 1px solid var(--color-divider); }
 .workflow-definition,
 .workflow-run-link {
   width: 100%;
@@ -262,6 +263,8 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
   text-align: left;
   border-radius: var(--radius-sm);
 }
+.workflow-run-link span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workflow-run-link small { flex-shrink: 0; }
 .workflow-definition {
   flex-direction: column;
   gap: 2px;
@@ -291,6 +294,33 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
 .workflow-detail-header p { color: var(--color-text-secondary); }
 .workflow-title-input { width: 100%; font-size: var(--fs-page-title); font-weight: 650; }
 .workflow-detail-header textarea { width: 100%; min-height: 56px; margin-top: var(--space-2); resize: vertical; }
+.workflow-rules-header { flex-wrap: wrap; }
+.workflow-rules-header > div:last-child { flex-wrap: wrap; }
+.workflow-rule-list { list-style: none; padding: 0; }
+.workflow-rule-list li { border-top: 1px solid var(--color-divider); }
+.workflow-rule-list .workflow-task-row { border-bottom: 0; }
+.workflow-rule-list .workflow-task-row small { flex-shrink: 0; }
+.workflow-rule-error { color: var(--color-danger); margin-bottom: var(--space-2); }
+.event-rule-form fieldset { border: 0; padding: 0 0 var(--space-5); margin: 0 0 var(--space-4); min-width: 0; }
+.event-rule-form fieldset + fieldset { border-top: 1px solid var(--color-divider); }
+.event-rule-form legend { font-weight: 600; padding: 0 var(--space-2) 0 0; margin-bottom: var(--space-3); }
+.event-rule-form textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  font: inherit;
+  resize: vertical;
+}
+.event-rule-toggle { display: inline-flex; gap: var(--space-2); align-items: center; margin-top: var(--space-3); }
+.event-rule-repository { display: flex; align-items: end; gap: var(--space-2); min-width: 0; }
+.event-rule-repository .settings-form-field { flex: 1; }
+.event-rule-form details summary { cursor: pointer; margin-bottom: var(--space-2); }
+.event-rule-form .settings-form-field small { overflow-wrap: anywhere; }
+.workflow-rule-list .workflow-task-row > span:nth-child(2) { overflow-wrap: anywhere; }
 
 .workflow-section { margin-bottom: var(--space-6); }
 .workflow-section-heading { justify-content: space-between; margin-bottom: var(--space-3); }

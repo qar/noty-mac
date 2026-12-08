@@ -468,6 +468,7 @@ let tray = null;
 let ntfyClient = null;
 let notificationDatabase = null;
 let localNotifications = null;
+let automation = null;
 let updater = null;
 let quitting = false;
 let incomingRefreshTimer = null;
@@ -479,6 +480,7 @@ app.on('before-quit', event => {
   clearTimeout(incomingRefreshTimer);
   ntfyClient?.unsubscribeAll();
   void (async () => {
+    await automation?.stop();
     await localNotifications?.stop();
     await Promise.allSettled([...sourceEnrichmentJobs]);
     await ntfyClient?.planeDetailsQueue;
@@ -526,11 +528,11 @@ app.whenReady().then(async () => {
   registerLocalAiIpc();
   registerSettingsIpc();
   registerProjectsIpc();
-  registerWorkflowIpc();
+  automation = registerWorkflowIpc(channelId => notificationDatabase.list({ channelId }));
   if (process.argv.includes('--show-notifications')) {
     openNotificationsView();
   } else if (process.argv.includes('--show-main-window')) {
-    openMainWindow();
+    openMainInterface();
   }
   await updateTrayIcon();
 
@@ -538,7 +540,9 @@ app.whenReady().then(async () => {
   updater.cleanupStagingDir();
 
   // 初始化 ntfy 客户端
-  ntfyClient = new NtfyClient(notificationDatabase);
+  ntfyClient = new NtfyClient(notificationDatabase,
+    (channel, plane, timestamp) => automation.accept(channel, plane, timestamp),
+    (channel, notification) => automation.acceptNtfy(channel, notification));
 
   // 监听新通知事件
   ntfyClient.on('notification', (notification) => {
@@ -565,6 +569,7 @@ app.whenReady().then(async () => {
   });
   await localNotifications.start();
   await ntfyClient.subscribeToAllChannels();
+  automation.wake();
 }).catch(error => {
   console.error('[notifications] startup:', error);
   dialog.showErrorBox('无法载入通知记录', `旧记录已保留。请检查存储空间及文件权限，然后重新启动 Noty。\n${error.message}`);
@@ -692,9 +697,11 @@ function buildTrayContextMenu() {
     },
     {
       label: '打开主界面',
-      click: () => {
-        openMainWindow();
-      }
+      click: () => openMainInterface()
+    },
+    {
+      label: '事件自动化',
+      click: () => openMainInterface('automation')
     },
     { type: 'separator' },
     syncItem,
@@ -744,6 +751,18 @@ async function updateTrayIcon() {
 }
 
 let requestedSettingsTab = 'general';
+
+function openMainInterface(view) {
+  const target = view ?? (getMainWindowView() === 'notifications' ? 'dashboard' : undefined);
+  if (target) setMainWindowView(target);
+  const window = openMainWindow();
+  if (!target) return;
+  const navigate = () => {
+    if (!window.isDestroyed()) window.webContents.send('dashboard:navigate', target);
+  };
+  if (window.webContents.isLoadingMainFrame()) window.webContents.once('did-finish-load', navigate);
+  else navigate();
+}
 
 function openSettingsView(tab = 'general') {
   requestedSettingsTab = tab;
@@ -935,7 +954,7 @@ function setupIPC() {
   ipcMain.handle('dashboard:get-initial-view', () => getMainWindowView());
   ipcMain.handle('dashboard:get-settings-tab', () => requestedSettingsTab);
   ipcMain.on('dashboard:set-view', (event, view) => {
-    if (view === 'dashboard' || view === 'workspace' || view === 'workflow' || view === 'settings' || view === 'notifications') {
+    if (['dashboard', 'workspace', 'workflow', 'automation', 'settings', 'notifications'].includes(view)) {
       setMainWindowView(view);
     }
   });

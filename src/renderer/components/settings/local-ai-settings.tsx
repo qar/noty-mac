@@ -333,6 +333,18 @@ function ProgramForm({
               onChange={(event) => updateField('name', event.target.value)}
             />
           </label>
+          <label className="settings-form-field">
+            <span>模型（可选）</span>
+            <input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={256}
+              value={program.model}
+              placeholder="使用 CLI 默认模型"
+              onChange={(event) => updateField('model', event.target.value)}
+            />
+          </label>
           <label className="settings-form-field local-ai-span-2">
             <span>可执行命令或绝对路径</span>
             <input
@@ -390,7 +402,7 @@ function ProgramForm({
         <ArgumentEditor
           label="运行参数"
           items={program.args}
-          placeholder="参数，可使用 {{prompt}}"
+          placeholder="参数，可使用 {{prompt}} 或 {{model}}"
           emptyLabel="未设置运行参数"
           onChange={(args) => updateField('args', args)}
         />
@@ -743,6 +755,9 @@ function TestPanel({ program, dirty }: { program: LocalAiProgram; dirty: boolean
       if (event.runId !== runIdRef.current) return;
       runIdRef.current = null;
       cancelRequestedRef.current = false;
+      if (event.status !== 'success' && event.status !== 'cancelled' && event.stderr.trim()) {
+        setOutputTab('stderr');
+      }
       setTest((current) => ({
         ...current,
         phase: 'finished',

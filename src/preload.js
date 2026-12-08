@@ -135,6 +135,14 @@ contextBridge.exposeInMainWorld('api', {
       return () => ipcRenderer.removeListener('workflow:task-output', listener);
     }
   },
+  automation: {
+    snapshot: () => ipcRenderer.invoke('automation:snapshot'),
+    projects: (channelId) => ipcRenderer.invoke('automation:projects', channelId),
+    saveRule: (draft) => ipcRenderer.invoke('automation:save-rule', draft),
+    selectRepository: () => ipcRenderer.invoke('automation:select-repository'),
+    openDirectory: () => ipcRenderer.invoke('automation:open-directory'),
+    retry: (runId) => ipcRenderer.invoke('automation:retry', runId),
+  },
 
   // AI 集成向导 (Settings > AI 集成)
   integration: {

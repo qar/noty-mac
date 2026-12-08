@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, CirclePlay, FolderOpen, Plus, Save, SkipForward, Workflow as WorkflowIcon } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, CirclePlay, FolderOpen, Plus, RefreshCw, Save, SkipForward, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Project } from '../../main/types';
 import type { WorkflowDefinition, WorkflowRun, WorkflowStageMode, WorkflowTaskKind } from '../../main/workflow-types';
 import type { LocalAiProgram } from '../../main/local-ai-types';
+import { EventRulesView } from './event-rules-view';
 
 const api = window.api.workflow;
 
-export function WorkflowView({ projects }: { projects: Project[] }) {
+export function WorkflowView({ projects, automation }: { projects: Project[]; automation: boolean }) {
   const [definitions, setDefinitions] = useState<WorkflowDefinition[]>([]);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -78,12 +79,27 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
     catch (error) { alert(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(null); }
   };
+  const retry = async (run: WorkflowRun) => {
+    setBusy('retry');
+    try { await window.api.automation.retry(run.id); await refresh(); }
+    catch (error) { alert(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(null); }
+  };
 
   return <section className="workflow-view">
     <aside className="workflow-browser">
-      <header className="workflow-toolbar"><h1>工作流</h1><button className="icon-btn" title="新建工作流" onClick={newWorkflow}><Plus /></button></header>
+      <header className="workflow-toolbar"><h1>{automation ? '事件自动化' : '工作流'}</h1>{!automation ? <button className="icon-btn" title="新建工作流" onClick={newWorkflow}><Plus /></button> : null}</header>
       <ul className="workflow-definitions">
-        {definitions.map((definition) => <li key={definition.id}>
+        {automation ? <li className="workflow-automations">
+          <button className={`workflow-definition${!selectedRunId ? ' is-active' : ''}`} onClick={() => setSelectedRunId(null)}>
+            <strong>规则</strong>
+          </button>
+          {runs.filter(run => run.automation).map(run => <button key={run.id}
+            className={`workflow-run-link${selectedRunId === run.id ? ' is-active' : ''}`}
+            onClick={() => setSelectedRunId(run.id)}>
+            <span title={run.input.title}>{run.input.title}</span><small>{automationRunLabel(run)}</small>
+          </button>)}
+        </li> : definitions.map((definition) => <li key={definition.id}>
           <button className={`workflow-definition${selectedId === definition.id && !selectedRunId ? ' is-active' : ''}`} onClick={() => { setSelectedId(definition.id); setSelectedRunId(null); setDraft(null); }}>
             <strong>{definition.name}</strong><span>{definition.stages.length} 个阶段 · v{definition.version}</span>
           </button>
@@ -95,7 +111,8 @@ export function WorkflowView({ projects }: { projects: Project[] }) {
     </aside>
     <main className="workflow-detail">
       {draft ? <WorkflowEditor draft={draft} projects={projects} aiPrograms={aiPrograms} onChange={setDraft} onSave={() => void save()} saving={busy === 'save'} />
-        : selectedRun ? <RunDetail run={selectedRun} busy={busy} onAction={taskAction} onCleanup={() => void cleanup(selectedRun)} />
+        : selectedRun ? <RunDetail run={selectedRun} busy={busy} onAction={taskAction} onCleanup={() => void cleanup(selectedRun)} onRetry={() => void retry(selectedRun)} />
+        : automation ? <EventRulesView programs={aiPrograms} projects={projects} />
         : selected ? <WorkflowSummary definition={selected} onEdit={() => edit(selected)} onRun={() => void createRun(selected)} busy={busy === 'run'} />
         : <div className="workflow-empty"><WorkflowIcon /><span>暂无工作流</span><button className="btn btn-primary" onClick={newWorkflow}>新建工作流</button></div>}
     </main>
@@ -139,10 +156,54 @@ function WorkflowSummary({ definition, onEdit, onRun, busy }: { definition: Work
   return <div className="workflow-summary"><header className="workflow-detail-header"><div><h1>{definition.name}</h1><p>{definition.description || '无说明'}</p></div><div><button className="btn btn-secondary" onClick={onEdit}>编辑</button><button className="btn btn-primary" disabled={busy} onClick={onRun}><CirclePlay />创建执行</button></div></header>{definition.stages.map((stage, index) => <section className="workflow-stage" key={stage.id}><h2>{index + 1}. {stage.name} <small>{stage.mode === 'serial' ? '串行' : '并行'}</small></h2>{stage.tasks.map((task) => <div className="workflow-task-row" key={task.id}><span>{task.name}</span><small>{TASK_KIND_LABELS[task.kind]}</small></div>)}</section>)}</div>;
 }
 
-function RunDetail({ run, busy, onAction, onCleanup }: { run: WorkflowRun; busy: string | null; onAction(run: WorkflowRun, taskId: string, action: 'complete' | 'execute' | 'skip' | 'cancel'): Promise<void>; onCleanup(): void }) {
-  return <div className="workflow-summary"><header className="workflow-detail-header"><div><h1>{run.input.title}</h1><p>{run.definition.name} · {RUN_LABELS[run.status]}</p></div>{run.status !== 'active' && run.contexts.length ? <button className="btn btn-secondary" disabled={busy === 'cleanup'} onClick={onCleanup}>清理上下文</button> : null}</header>{run.contexts.length ? <section className="workflow-contexts"><h2>执行上下文</h2>{run.contexts.map((context) => <div key={context.repositoryAlias}><FolderOpen /><strong>{context.repositoryAlias}</strong><code title={context.directory}>{context.directory}</code><span>{context.branch}</span></div>)}</section> : null}{run.definition.stages.map((stage) => <section className="workflow-stage" key={stage.id}><h2>{stage.name}</h2>{stage.tasks.map((task) => { const state = run.tasks[task.id]; const automatic = task.kind === 'command' || task.kind === 'ai'; const lastAttempt = state.attempts.at(-1); return <div className="workflow-task-block" key={task.id}><div className="workflow-task-row"><span className={`workflow-status is-${state.status}`} /> <span>{task.name}</span><small>{STATUS_LABELS[state.status]}</small><div className="workflow-task-actions">{['ready', 'failed', 'interrupted'].includes(state.status) ? <button className="icon-btn" title={automatic ? '运行任务' : '完成任务'} disabled={busy === task.id} onClick={() => void onAction(run, task.id, automatic ? 'execute' : 'complete')}>{automatic ? <CirclePlay /> : <Check />}</button> : null}{state.status === 'running' ? <button className="btn btn-secondary" onClick={() => void onAction(run, task.id, 'cancel')}>停止</button> : null}{['ready', 'failed', 'interrupted'].includes(state.status) ? <button className="icon-btn" title="跳过任务" onClick={() => void onAction(run, task.id, 'skip')}><SkipForward /></button> : null}</div></div>{state.evidence ? <code className="workflow-task-meta">凭证：{state.evidence}</code> : null}{state.skipReason ? <span className="workflow-task-meta">跳过：{state.skipReason}</span> : null}{lastAttempt?.error ? <span className="workflow-task-meta is-error">{lastAttempt.error}</span> : null}{lastAttempt?.logFile ? <code className="workflow-task-meta">日志：{lastAttempt.logFile}</code> : null}</div>; })}</section>)}</div>;
+function RunDetail({ run, busy, onAction, onCleanup, onRetry }: { run: WorkflowRun; busy: string | null; onAction(run: WorkflowRun, taskId: string, action: 'complete' | 'execute' | 'skip' | 'cancel'): Promise<void>; onCleanup(): void; onRetry(): void }) {
+  const canRetry = run.automation && Object.values(run.tasks).some(task => task.status === 'failed' || task.status === 'interrupted');
+  return <div className="workflow-summary">
+    <header className="workflow-detail-header">
+      <div><h1>{run.input.title}</h1><p>{run.definition.name} · {run.automation ? automationRunLabel(run) : RUN_LABELS[run.status]}</p></div>
+      {canRetry ? <button className="btn btn-primary" disabled={busy === 'retry'} onClick={onRetry}><RefreshCw />重试失败步骤</button> : null}
+      {run.status !== 'active' && run.contexts.length ? <button className="btn btn-secondary" disabled={busy === 'cleanup'} onClick={onCleanup}>清理上下文</button> : null}
+    </header>
+    {run.contexts.length ? <section className="workflow-contexts">
+      <h2>执行上下文</h2>
+      {run.contexts.map(context => <div key={context.repositoryAlias}>
+        <FolderOpen /><strong>{context.repositoryAlias}</strong><code title={context.directory}>{context.directory}</code><span>{context.branch}</span>
+      </div>)}
+    </section> : null}
+    {run.definition.stages.map(stage => <section className="workflow-stage" key={stage.id}>
+      <h2>{stage.name}</h2>
+      {stage.tasks.map(task => {
+        const state = run.tasks[task.id];
+        const automatic = task.kind === 'command' || task.kind === 'ai';
+        const canAct = !run.automation && ['ready', 'failed', 'interrupted'].includes(state.status);
+        const lastAttempt = state.attempts.at(-1);
+        return <div className="workflow-task-block" key={task.id}>
+          <div className="workflow-task-row">
+            <span className={`workflow-status is-${state.status}`} /><span>{task.name}</span><small>{STATUS_LABELS[state.status]}</small>
+            <div className="workflow-task-actions">
+              {canAct ? <button className="icon-btn" title={automatic ? '运行任务' : '完成任务'} disabled={busy === task.id} onClick={() => void onAction(run, task.id, automatic ? 'execute' : 'complete')}>{automatic ? <CirclePlay /> : <Check />}</button> : null}
+              {state.status === 'running' ? <button className="btn btn-secondary" onClick={() => void onAction(run, task.id, 'cancel')}>停止</button> : null}
+              {canAct ? <button className="icon-btn" title="跳过任务" onClick={() => void onAction(run, task.id, 'skip')}><SkipForward /></button> : null}
+            </div>
+          </div>
+          {state.evidence ? <code className="workflow-task-meta">凭证：{state.evidence}</code> : null}
+          {state.skipReason ? <span className="workflow-task-meta">跳过：{state.skipReason}</span> : null}
+          {lastAttempt?.error ? <span className="workflow-task-meta is-error">{lastAttempt.error}</span> : null}
+          {lastAttempt?.logFile ? <code className="workflow-task-meta">日志：{lastAttempt.logFile}</code> : null}
+        </div>;
+      })}
+    </section>)}
+  </div>;
 }
 
-const TASK_KIND_LABELS = { manual: '人工', approval: '审批', command: '命令', ai: 'AI' } as const;
+function automationRunLabel(run: WorkflowRun): string {
+  const tasks = Object.values(run.tasks);
+  if (tasks.some(task => task.status === 'failed')) return '失败';
+  if (tasks.some(task => task.status === 'interrupted')) return '已中断';
+  if (run.status === 'active' && tasks.every(task => task.status !== 'running')) return '等待运行';
+  return RUN_LABELS[run.status];
+}
+
+const TASK_KIND_LABELS = { manual: '人工', approval: '审批', command: '命令', ai: 'AI', automation: '自动化' } as const;
 const RUN_LABELS = { active: '进行中', completed: '已完成', completed_with_skips: '完成（有跳过）', cancelled: '已取消' } as const;
 const STATUS_LABELS = { blocked: '等待依赖', ready: '可执行', running: '运行中', succeeded: '已完成', failed: '失败', skipped: '已跳过', interrupted: '已中断' } as const;
