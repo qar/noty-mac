@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CirclePlay, FolderOpen, Plus, RefreshCw, Save, SkipForward, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Project } from '../../main/types';
 import type { PlaneProjectEvent } from '../../main/automation-types';
@@ -194,11 +194,47 @@ function RunDetail({ run, busy, onAction, onCleanup, onRetry }: { run: WorkflowR
           {state.evidence ? <code className="workflow-task-meta">凭证：{state.evidence}</code> : null}
           {state.skipReason ? <span className="workflow-task-meta">跳过：{state.skipReason}</span> : null}
           {lastAttempt?.error ? <span className="workflow-task-meta is-error">{lastAttempt.error}</span> : null}
-          {lastAttempt?.logFile ? <code className="workflow-task-meta">日志：{lastAttempt.logFile}</code> : null}
+          <TaskLiveOutput runId={run.id} taskId={task.id} attempt={lastAttempt} />
         </div>;
       })}
     </section>)}
   </div>;
+}
+
+function TaskLiveOutput({ runId, taskId, attempt }: {
+  runId: string; taskId: string; attempt?: WorkflowRun['tasks'][string]['attempts'][number];
+}) {
+  const [live, setLive] = useState({ attemptId: '', stdout: '', stderr: '' });
+  const outputRef = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    let active = true;
+    const stop = window.api.workflow.onTaskOutput(event => {
+      if (event.runId !== runId || event.taskId !== taskId) return;
+      setLive(current => {
+        const same = event.attemptId === current.attemptId;
+        return {
+          attemptId: event.attemptId,
+          stdout: event.stream === 'stdout' ? event.output : same ? current.stdout : '',
+          stderr: event.stream === 'stderr' ? event.output : same ? current.stderr : '',
+        };
+      });
+    });
+    void window.api.workflow.liveOutput(runId, taskId).then(snapshot => {
+      if (!active || !snapshot) return;
+      setLive(current => current.attemptId === snapshot.attemptId && (current.stdout || current.stderr) ? current : snapshot);
+    });
+    return () => { active = false; stop(); };
+  }, [runId, taskId]);
+  const matches = Boolean(attempt && live.attemptId === attempt.id);
+  const text = matches ? [live.stdout, live.stderr].filter(Boolean).join('\n') : '';
+  useEffect(() => {
+    const node = outputRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [text]);
+  if (attempt?.status === 'running' || text) {
+    return <pre ref={outputRef} className="workflow-task-output" role="region" aria-label="执行输出">{text || '等待输出…'}</pre>;
+  }
+  return attempt?.logFile ? <code className="workflow-task-meta">日志：{attempt.logFile}</code> : null;
 }
 
 function AutomationEventBatch({ events, receivedCount }: { events: PlaneProjectEvent[]; receivedCount: number }) {

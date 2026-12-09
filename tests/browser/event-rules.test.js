@@ -38,6 +38,7 @@ test('project event rules batch Plane updates in one worktree and route matching
   await fs.writeFile(agent, `const fs = require('node:fs');
 const prompt = fs.readFileSync(0, 'utf8');
 fs.appendFileSync(process.env.NOTY_RULE_TEST_LOG, JSON.stringify({ argv: process.argv.slice(2), prompt, cwd: process.cwd() }) + '\\n');
+process.stdout.write('LIVE agent started\\n');
 if (prompt.includes('Hold the agent')) {
   const timer = setInterval(() => {
     if (fs.existsSync(process.env.NOTY_RULE_TEST_RELEASE)) clearInterval(timer);
@@ -115,6 +116,9 @@ if (prompt.includes('Fail the agent') && !prompt.includes('Continue after failur
     const run = planeRun(runs);
     return run?.tasks.agent.status === 'running' && run;
   });
+  await page.getByRole('button', { name: 'Selected Plane task' }).first().click();
+  await page.getByRole('region', { name: '执行输出' }).getByText('LIVE agent started').waitFor();
+  await page.getByRole('button', { name: '规则', exact: true }).click();
   source.send('plane', 'plane-repeat-first', first);
   source.send('plane', 'plane-self', update('self', 'Self update', { id: SELF }));
   const second = update('second', 'Second Plane change');

@@ -399,6 +399,19 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
 .workflow-task-block .workflow-task-row { border-bottom: 0; }
 .workflow-task-meta { display: block; padding: 0 0 var(--space-2) 16px; color: var(--color-text-secondary); font-size: var(--fs-caption); overflow-wrap: anywhere; }
 .workflow-task-meta.is-error { color: var(--color-danger); }
+.workflow-task-output {
+  display: block;
+  max-height: 280px;
+  overflow: auto;
+  margin: 0 0 var(--space-2) 16px;
+  padding: var(--space-2);
+  background: var(--color-code-bg);
+  color: var(--color-code-text);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .workflow-contexts { margin-bottom: var(--space-5); }
 .workflow-contexts h2 { font-size: var(--fs-title); margin-bottom: var(--space-2); }
 .workflow-contexts > div { display: grid; grid-template-columns: 16px 80px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); min-height: 34px; }

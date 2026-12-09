@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { buildLocalAiArguments, buildLocalAiEnvironment, normalizeLocalAiProgram, resolveLocalAiExecutable, resolveLocalAiWorkingDirectory } from './local-ai-core';
 import { loadLocalAiPrograms } from './local-ai-storage';
-import { startLocalAiProcess } from './local-ai-process';
+import { startLocalAiProcess, type LocalAiProcessOutput } from './local-ai-process';
 import { matchesAutomationEvent, matchesAutomationWorkItem, matchesNtfyProject, ntfyProject, object, parseAutomationRule, projectRuleMarkdown, readAutomationEvent, readAutomationRules, ruleRevision, uuid, workItemContent } from './automation-rules';
 import type { AutomationRule, AutomationRulesSnapshot, ProjectEventDraft, ProjectEventRule, WorkItemContent } from './automation-rules';
 import { AutomationPlaneClient, planeIssueLink, planeIssueLocation } from './automation-plane';
@@ -250,7 +250,7 @@ export class AutomationService {
       this.current = { runId: run.id, taskId: task.taskId };
       try {
         const pending = this.workflows.execute(run.id, task.taskId, undefined,
-          (latest, signal) => this.execute(latest, task.taskId, signal));
+          (latest, signal, onOutput) => this.execute(latest, task.taskId, signal, onOutput));
         this.changed();
         await pending;
       } finally {
@@ -260,11 +260,13 @@ export class AutomationService {
     }
   }
 
-  private async execute(run: WorkflowRun, taskId: string, signal: AbortSignal): Promise<WorkflowExecutionResult> {
+  private async execute(
+    run: WorkflowRun, taskId: string, signal: AbortSignal, onOutput: (output: LocalAiProcessOutput) => void,
+  ): Promise<WorkflowExecutionResult> {
     const context = run.automation!;
     switch (taskId) {
       case AGENT:
-        return this.runAgent(run, signal);
+        return this.runAgent(run, signal, onOutput);
       case PREPARE:
         if (context.source !== 'ntfy' && context.delivery) {
           await this.plane.requireAssignee(context, signal);
@@ -298,7 +300,9 @@ export class AutomationService {
     }
   }
 
-  private async runAgent(run: WorkflowRun, signal: AbortSignal): Promise<WorkflowExecutionResult> {
+  private async runAgent(
+    run: WorkflowRun, signal: AbortSignal, onOutput: (output: LocalAiProcessOutput) => void,
+  ): Promise<WorkflowExecutionResult> {
     const context = run.automation!;
     const task = findTask(run.definition, AGENT);
     const saved = loadLocalAiPrograms().find(raw => object(raw).id === task.aiProgramId);
@@ -324,7 +328,7 @@ export class AutomationService {
     const process = startLocalAiProcess({
       executable: resolved.path, args: buildLocalAiArguments(program, prompt), promptMode: program.promptMode,
       prompt, workingDirectory: directory, env, secrets, timeoutMs: program.timeoutMs,
-    });
+    }, onOutput);
     signal.addEventListener('abort', () => process.cancel(), { once: true });
     const result = await process.completion;
     if (result.status !== 'success') {

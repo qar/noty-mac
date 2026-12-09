@@ -1,4 +1,4 @@
-import { app, type WebContents } from 'electron';
+import { app, BrowserWindow, type WebContents } from 'electron';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +8,7 @@ import {
   normalizeLocalAiProgram,
   resolveLocalAiExecutable,
 } from './local-ai-core';
-import { startLocalAiProcess } from './local-ai-process';
+import { startLocalAiProcess, type LocalAiProcessOutput } from './local-ai-process';
 import { loadLocalAiPrograms } from './local-ai-storage';
 import type { LocalAiRunStatus } from './local-ai-types';
 import { preferencesFromStored } from './settings-core';
@@ -38,11 +38,16 @@ export interface WorkflowExecutionResult {
   note?: string;
 }
 
-type AutomationExecutor = (run: WorkflowRun, signal: AbortSignal) => Promise<WorkflowExecutionResult>;
+type AutomationExecutor = (
+  run: WorkflowRun,
+  signal: AbortSignal,
+  onOutput: (output: LocalAiProcessOutput) => void,
+) => Promise<WorkflowExecutionResult>;
 
 export class WorkflowService {
   private active = new Map<string, AbortController>();
   private cleaning = new Set<string>();
+  private liveOutputs = new Map<string, { stdout: string; stderr: string }>();
 
   constructor() {
     this.recoverInterruptedRuns();
@@ -189,7 +194,7 @@ export class WorkflowService {
       if (sender && !sender.isDestroyed()) sender.send('workflow:updated');
       let result: WorkflowExecutionResult;
       if (definition.kind === 'automation' && perform) {
-        result = await perform(run, controller.signal);
+        result = await perform(run, controller.signal, output => this.emitTaskOutput(runId, taskId, attempt.id, output));
       } else {
         result = await this.runLocalTask(run, taskId, attempt.id, controller.signal, sender);
       }
@@ -230,6 +235,7 @@ export class WorkflowService {
       });
     } finally {
       this.active.delete(key);
+      this.liveOutputs.delete(`${runId}:${taskId}:${attempt.id}`);
     }
   }
 
@@ -270,11 +276,31 @@ export class WorkflowService {
     const handle = startLocalAiProcess({
       executable: resolvedCommand.path, args, promptMode, prompt, workingDirectory: cwd,
       env, secrets, timeoutMs,
-    }, (event) => {
-      if (sender && !sender.isDestroyed()) sender.send('workflow:task-output', { runId: run.id, taskId, attemptId, ...event });
-    });
+    }, output => this.emitTaskOutput(run.id, taskId, attemptId, output));
     signal.addEventListener('abort', () => handle.cancel(), { once: true });
     return handle.completion;
+  }
+
+  liveOutput(runId: string, taskId: string): { attemptId: string; stdout: string; stderr: string } | null {
+    const attempt = this.runs().find(run => run.id === runId)?.tasks[taskId]?.attempts.at(-1);
+    if (!attempt) return null;
+    const live = this.liveOutputs.get(`${runId}:${taskId}:${attempt.id}`) ?? { stdout: '', stderr: '' };
+    return { attemptId: attempt.id, ...live };
+  }
+
+  private emitTaskOutput(runId: string, taskId: string, attemptId: string, output: LocalAiProcessOutput): void {
+    const key = `${runId}:${taskId}:${attemptId}`;
+    const current = this.liveOutputs.get(key) ?? { stdout: '', stderr: '' };
+    this.liveOutputs.set(key, {
+      stdout: output.stream === 'stdout' ? output.output : current.stdout,
+      stderr: output.stream === 'stderr' ? output.output : current.stderr,
+    });
+    const payload = { runId, taskId, attemptId, ...output };
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send('workflow:task-output', payload);
+      }
+    }
   }
 
   cancel(runId: string, taskId: string): boolean {
