@@ -43,6 +43,7 @@ if (prompt.includes('Hold the agent')) {
     if (fs.existsSync(process.env.NOTY_RULE_TEST_RELEASE)) clearInterval(timer);
   }, 25);
 }
+if (prompt.includes('Fail the agent') && !prompt.includes('Continue after failure')) process.exit(1);
 `);
   const program = id => ({
     id, name: id, executable: process.execPath, args: [agent, id], enabled: true, versionArgs: [],
@@ -172,6 +173,16 @@ if (prompt.includes('Hold the agent')) {
   assert.equal(received, true);
   assert.equal((await page.evaluate(() => window.api.workflow.snapshot())).runs.length, 3);
 
+  source.send('plane', 'plane-fail', update('fail', 'Fail the agent'));
+  await waitForWorkflow(page, runs => planeRun(runs)?.tasks.agent.status === 'failed');
+  source.send('plane', 'plane-after-fail', update('after-fail', 'Continue after failure'));
+  const recovered = await waitForWorkflow(page, runs => {
+    const run = planeRun(runs);
+    return run?.tasks.agent.status === 'succeeded' && run.tasks.agent.attempts.length >= 4 && run;
+  });
+  assert.equal(recovered.id, running.id);
+  assert.match((await calls()).at(-1).prompt, /Fail the agent[\s\S]*Continue after failure/);
+
   await fs.rm(release);
   source.send('plane', 'plane-interrupt', update('interrupt', 'Hold the agent during shutdown'));
   await waitForWorkflow(page, runs => planeRun(runs)?.tasks.agent.status === 'running');
@@ -208,7 +219,7 @@ if (prompt.includes('Hold the agent')) {
     event: 'issue_comment', action: 'created', workspace_slug: 'test',
     data: { id: 'comment-1', issue: ISSUE, project: PROJECT, comment_stripped: 'Arrived after cleanup' },
   }) });
-  await waitForWorkflow(page, runs => planeRun(runs)?.tasks.agent.attempts.length === 5 && planeRun(runs).status === 'completed');
+  await waitForWorkflow(page, runs => planeRun(runs)?.tasks.agent.attempts.length === 7 && planeRun(runs).status === 'completed');
   assert.match((await calls()).at(-1).prompt, /Arrived after cleanup/);
   assert.match((await calls()).at(-1).prompt, /Selected Plane task/);
   assert.equal(execFileSync('git', ['-C', planeCall.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), worktreeCommit);

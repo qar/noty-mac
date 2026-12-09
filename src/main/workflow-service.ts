@@ -119,7 +119,9 @@ export class WorkflowService {
         };
         // Keep the directory name stable if Git created the worktree before Noty could save it.
         run.definition = { ...definition, name: run.definition.name, createdAt: run.definition.createdAt };
-        if (run.status !== 'active') queuePlaneAgent(run);
+        if (run.status !== 'active' || ['failed', 'interrupted'].includes(run.tasks.agent?.status)) {
+          queuePlaneAgent(run);
+        }
         run.updatedAt = Date.now();
         this.writeRuns(runs);
         return true;
@@ -345,6 +347,11 @@ export class WorkflowService {
         task.status = 'interrupted'; changed = true;
         const attempt = task.attempts.at(-1);
         if (attempt?.status === 'running') { attempt.status = 'interrupted'; attempt.finishedAt = Date.now(); }
+      }
+      const events = automation && automation.source !== 'ntfy' ? automation.projectEvents : undefined;
+      if (run.status === 'active' && run.tasks.agent?.status === 'failed' && events?.pending.length) {
+        queuePlaneAgent(run);
+        changed = true;
       }
     }
     if (changed) this.writeRuns(runs);

@@ -13,15 +13,19 @@ export function AutomationActivity({ runs, onSelectRun }: { runs: WorkflowRun[];
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  const activeRuns = runs.filter(automationRunIsActive);
+  const listedRuns = runs.filter(run => run.automation && run.status === 'active');
+  const activeRuns = listedRuns.filter(automationRunIsActive);
   const completedRuns = runs.filter(run => run.automation && run.status !== 'active');
+  const summary = activeRuns.length
+    ? '正在处理 ' + activeRuns.length + ' 个工单'
+    : listedRuns.length ? '有未完成的执行' : '当前没有正在处理的工单';
 
   return <section className="automation-activity" aria-labelledby="automation-activity-title">
     <div className="automation-activity-header">
-      <div><h2 id="automation-activity-title">活跃任务</h2><p>{activeRuns.length ? '正在处理 ' + activeRuns.length + ' 个工单' : '当前没有正在处理的工单'}</p></div>
+      <div><h2 id="automation-activity-title">活跃任务</h2><p>{summary}</p></div>
       <small>{completedRuns.length} 条历史执行</small>
     </div>
-    {activeRuns.length ? <div className="automation-activity-list">{activeRuns.map(run => {
+    {listedRuns.length ? <div className="automation-activity-list">{listedRuns.map(run => {
       const task = currentAutomationTask(run);
       const pending = run.automation?.source === 'ntfy' ? undefined : run.automation?.projectEvents?.pending.length;
       const context = run.contexts[0];
