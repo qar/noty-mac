@@ -122,7 +122,6 @@ export class AutomationService {
     };
     let error: string | undefined;
     let enqueued = false;
-    let ownEvent: Promise<boolean> | undefined;
     for (const { rule, modifiedAt } of entries) {
       if (!rule?.enabled || !afterRuleSave(timestamp, modifiedAt)) continue;
       if (rule.source) {
@@ -130,7 +129,6 @@ export class AutomationService {
           || (rule.events.length && !rule.events.includes(event.kind))) continue;
       } else if (!matchesAutomationEvent(rule, plane, event)) continue;
       try {
-        if (rule.source === 'plane' && await (ownEvent ??= this.plane.isOwnEvent(issue, plane.actorId))) continue;
         const needsDetails = !rule.source && ((rule.when.titleContains && !item.title) || (rule.when.labelId && !item.labels));
         if (needsDetails || (rule.source === 'plane' && !item.title && channel.encryptedPlaneApiKey)) {
           const data = await this.plane.read(issue).catch(error => {

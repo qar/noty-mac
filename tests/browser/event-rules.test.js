@@ -125,7 +125,7 @@ if (prompt.includes('Hold the agent')) {
   source.send('ntfy', 'ntfy-match', selected);
   source.send('ntfy', 'ntfy-match', selected);
   source.send('ntfy', 'plain-ntfy-match', { title: 'sensor update', message: 'Plain ntfy body' });
-  await waitForWorkflow(page, runs => planeRun(runs)?.automation.projectEvents?.pending.length === 3);
+  await waitForWorkflow(page, runs => planeRun(runs)?.automation.projectEvents?.pending.length === 4);
   await fs.writeFile(release, '');
   const runs = await waitForRuns(page, 3);
   assert.equal(runs.length, 3);
@@ -141,8 +141,8 @@ if (prompt.includes('Hold the agent')) {
   assert.match(planeCall.prompt, /Plane task body/);
   assert.ok(planeCall.cwd.startsWith(`${worktrees}${path.sep}`));
   assert.equal(followUp.cwd, planeCall.cwd);
-  assert.match(followUp.prompt, /Second Plane change[\s\S]*Third Plane change/);
-  assert.doesNotMatch(followUp.prompt, /Self update|Hold the agent/);
+  assert.match(followUp.prompt, /Self update[\s\S]*Second Plane change[\s\S]*Third Plane change/);
+  assert.doesNotMatch(followUp.prompt, /Hold the agent/);
   assert.equal((await fs.readdir(worktrees)).length, 1);
   assert.equal(execFileSync('git', ['-C', planeCall.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), commit);
   const ntfyCall = finishedCalls.find(call => call.prompt.includes('Use the ntfy instructions.'));
@@ -242,10 +242,6 @@ async function notificationServer() {
   const streams = new Map();
   let resolveReady;
   const server = http.createServer((request, response) => {
-    if (request.url === '/api/v1/users/me/' && request.headers['x-api-key'] === 'fixture-key') {
-      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: SELF }));
-      return;
-    }
     const topic = /^\/(plane|ntfy)\/json/.exec(request.url)?.[1];
     if (!topic) {
       response.writeHead(404).end();
