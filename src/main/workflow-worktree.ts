@@ -56,7 +56,7 @@ export async function hasWorkflowContext(context: WorkflowExecutionContext, sign
   return stdout.split('\0\0').some(record => {
     const lines = record.split('\0');
     return (lines[0] === `worktree ${directory}` || lines[0] === `worktree ${context.directory}`)
-      && lines.includes(`branch refs/heads/${context.branch}`) && !lines.some(line => line.startsWith('prunable'));
+      && !lines.some(line => line.startsWith('prunable'));
   });
 }
 
