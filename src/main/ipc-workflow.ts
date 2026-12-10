@@ -47,6 +47,7 @@ export function registerWorkflowIpc(readChannelNotifications: (channelId: string
   ipcMain.handle('workflow:execute-task', async (event, runId: string, taskId: string) => {
     const result = await service.execute(runId, taskId, event.sender); changed(); return result;
   });
+  ipcMain.handle('workflow:live-output', (_event, runId: string, taskId: string) => service.liveOutput(runId, taskId));
   ipcMain.handle('workflow:cancel-task', (_event, runId: string, taskId: string) =>
     service.cancel(runId, taskId)
   );

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CirclePlay, FolderOpen, Plus, RefreshCw, Save, SkipForward, Workflow as WorkflowIcon } from 'lucide-react';
 import type { Project } from '../../main/types';
+import type { PlaneProjectEvent } from '../../main/automation-types';
 import type { WorkflowDefinition, WorkflowRun, WorkflowStageMode, WorkflowTaskKind } from '../../main/workflow-types';
 import type { LocalAiProgram } from '../../main/local-ai-types';
+import { AutomationActivity } from './automation-activity';
 import { EventRulesView } from './event-rules-view';
 
 const api = window.api.workflow;
@@ -112,7 +114,8 @@ export function WorkflowView({ projects, automation }: { projects: Project[]; au
     <main className="workflow-detail">
       {draft ? <WorkflowEditor draft={draft} projects={projects} aiPrograms={aiPrograms} onChange={setDraft} onSave={() => void save()} saving={busy === 'save'} />
         : selectedRun ? <RunDetail run={selectedRun} busy={busy} onAction={taskAction} onCleanup={() => void cleanup(selectedRun)} onRetry={() => void retry(selectedRun)} />
-        : automation ? <EventRulesView programs={aiPrograms} projects={projects} />
+        : automation ? <EventRulesView programs={aiPrograms} projects={projects} runs={runs}
+          onSelectRun={runId => setSelectedRunId(runId)} />
         : selected ? <WorkflowSummary definition={selected} onEdit={() => edit(selected)} onRun={() => void createRun(selected)} busy={busy === 'run'} />
         : <div className="workflow-empty"><WorkflowIcon /><span>暂无工作流</span><button className="btn btn-primary" onClick={newWorkflow}>新建工作流</button></div>}
     </main>
@@ -158,6 +161,7 @@ function WorkflowSummary({ definition, onEdit, onRun, busy }: { definition: Work
 
 function RunDetail({ run, busy, onAction, onCleanup, onRetry }: { run: WorkflowRun; busy: string | null; onAction(run: WorkflowRun, taskId: string, action: 'complete' | 'execute' | 'skip' | 'cancel'): Promise<void>; onCleanup(): void; onRetry(): void }) {
   const canRetry = run.automation && Object.values(run.tasks).some(task => task.status === 'failed' || task.status === 'interrupted');
+  const events = run.automation?.source === 'ntfy' ? undefined : run.automation?.projectEvents;
   return <div className="workflow-summary">
     <header className="workflow-detail-header">
       <div><h1>{run.input.title}</h1><p>{run.definition.name} · {run.automation ? automationRunLabel(run) : RUN_LABELS[run.status]}</p></div>
@@ -170,6 +174,7 @@ function RunDetail({ run, busy, onAction, onCleanup, onRetry }: { run: WorkflowR
         <FolderOpen /><strong>{context.repositoryAlias}</strong><code title={context.directory}>{context.directory}</code><span>{context.branch}</span>
       </div>)}
     </section> : null}
+    {events ? <AutomationEventBatch events={events.pending} receivedCount={events.receivedKeys.length} /> : null}
     {run.definition.stages.map(stage => <section className="workflow-stage" key={stage.id}>
       <h2>{stage.name}</h2>
       {stage.tasks.map(task => {
@@ -189,11 +194,71 @@ function RunDetail({ run, busy, onAction, onCleanup, onRetry }: { run: WorkflowR
           {state.evidence ? <code className="workflow-task-meta">凭证：{state.evidence}</code> : null}
           {state.skipReason ? <span className="workflow-task-meta">跳过：{state.skipReason}</span> : null}
           {lastAttempt?.error ? <span className="workflow-task-meta is-error">{lastAttempt.error}</span> : null}
-          {lastAttempt?.logFile ? <code className="workflow-task-meta">日志：{lastAttempt.logFile}</code> : null}
+          <TaskLiveOutput runId={run.id} taskId={task.id} attempt={lastAttempt} />
         </div>;
       })}
     </section>)}
   </div>;
+}
+
+function TaskLiveOutput({ runId, taskId, attempt }: {
+  runId: string; taskId: string; attempt?: WorkflowRun['tasks'][string]['attempts'][number];
+}) {
+  const [live, setLive] = useState({ attemptId: '', stdout: '', stderr: '' });
+  const outputRef = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    let active = true;
+    const stop = window.api.workflow.onTaskOutput(event => {
+      if (event.runId !== runId || event.taskId !== taskId) return;
+      setLive(current => {
+        const same = event.attemptId === current.attemptId;
+        return {
+          attemptId: event.attemptId,
+          stdout: event.stream === 'stdout' ? event.output : same ? current.stdout : '',
+          stderr: event.stream === 'stderr' ? event.output : same ? current.stderr : '',
+        };
+      });
+    });
+    void window.api.workflow.liveOutput(runId, taskId).then(snapshot => {
+      if (!active || !snapshot) return;
+      setLive(current => current.attemptId === snapshot.attemptId && (current.stdout || current.stderr) ? current : snapshot);
+    });
+    return () => { active = false; stop(); };
+  }, [runId, taskId]);
+  const matches = Boolean(attempt && live.attemptId === attempt.id);
+  const text = matches ? [live.stdout, live.stderr].filter(Boolean).join('\n') : '';
+  useEffect(() => {
+    const node = outputRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [text]);
+  if (attempt?.status === 'running' || text) {
+    return <pre ref={outputRef} className="workflow-task-output" role="region" aria-label="执行输出">{text || '等待输出…'}</pre>;
+  }
+  return attempt?.logFile ? <code className="workflow-task-meta">日志：{attempt.logFile}</code> : null;
+}
+
+function AutomationEventBatch({ events, receivedCount }: { events: PlaneProjectEvent[]; receivedCount: number }) {
+  return <section className="automation-event-batch">
+    <div className="workflow-section-heading">
+      <h2>Plane 事件</h2>
+      <small>{'已接收 ' + receivedCount + ' 条 · ' + (events.length ? '当前批次 ' + events.length + ' 条' : '全部已处理')}</small>
+    </div>
+    {events.length ? <ul>{events.map(event => <li key={event.key}>
+      <span className="workflow-status is-running" aria-hidden="true" />
+      <span><strong>{eventKindLabel(event.kind)}</strong><small>{formatEventTime(event.timestamp)}</small></span>
+      <p>{event.comment || event.change || '工单发生更新'}</p>
+    </li>)}</ul> : <p className="workflow-task-meta">没有待处理事件。</p>}
+  </section>;
+}
+
+function eventKindLabel(kind: PlaneProjectEvent['kind']): string {
+  if (kind === 'issue.created') return '工单新建';
+  if (kind === 'issue.commented') return '新增评论';
+  return '工单更新';
+}
+
+function formatEventTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString();
 }
 
 function automationRunLabel(run: WorkflowRun): string {
