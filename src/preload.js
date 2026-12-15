@@ -143,6 +143,7 @@ contextBridge.exposeInMainWorld('api', {
     selectRepository: () => ipcRenderer.invoke('automation:select-repository'),
     openDirectory: () => ipcRenderer.invoke('automation:open-directory'),
     retry: (runId) => ipcRenderer.invoke('automation:retry', runId),
+    processingReport: () => ipcRenderer.invoke('automation:processing-report'),
   },
 
   // AI 集成向导 (Settings > AI 集成)

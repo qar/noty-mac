@@ -18,6 +18,7 @@ import type { AppPreferences } from '../main/settings-types';
 import type { AppNotification, Channel, ChannelOptions } from '../main/notification-types';
 import type { CompleteWorkflowTaskInput, WorkflowDefinition, WorkflowRun, WorkflowRunInput, WorkflowSnapshot } from '../main/workflow-types';
 import type { AutomationRulesSnapshot, EventProjectChoice, ProjectEventDraft } from '../main/automation-rules';
+import type { ProcessingReport } from '../main/processing-report';
 
 export type { AppPreferences } from '../main/settings-types';
 
@@ -105,6 +106,7 @@ export interface AppApi {
     selectRepository(): Promise<string | null>;
     openDirectory(): Promise<void>;
     retry(runId: string): Promise<void>;
+    processingReport(): Promise<ProcessingReport>;
   };
   getChannels(): Promise<Channel[]>;
   addChannel(name: string, url: string, options?: ChannelOptions): Promise<Channel[]>;

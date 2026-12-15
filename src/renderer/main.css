@@ -322,6 +322,71 @@ body:has(.is-notifications) .title-bar-drag { display: none; }
 .event-rule-form .settings-form-field small { overflow-wrap: anywhere; }
 .workflow-rule-list .workflow-task-row > span:nth-child(2) { overflow-wrap: anywhere; }
 
+.processing-report {
+  flex: 0 1 auto;
+  max-height: 46%;
+  overflow: auto;
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
+}
+.processing-report-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.processing-report-header h2 { font-size: var(--fs-title); }
+.processing-report-header p,
+.processing-report-empty,
+.processing-report-error,
+.processing-report-status { color: var(--color-text-secondary); }
+.processing-report-error { color: var(--color-danger); }
+.processing-report-group { margin-bottom: var(--space-3); }
+.processing-report-group h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-small);
+  color: var(--color-text-tertiary);
+}
+.processing-report-list { display: grid; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
+.processing-report-item {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-elevated);
+  text-align: left;
+}
+.processing-report-item:hover { border-color: var(--color-border-strong); }
+.processing-report-main { min-width: 0; display: grid; gap: 4px; }
+.processing-report-main strong {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+.processing-report-main code {
+  flex: 0 0 auto;
+  color: var(--color-accent);
+  font-size: var(--fs-small);
+}
+.processing-report-main strong span,
+.processing-report-main small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.processing-report-main small { color: var(--color-text-secondary); font-size: var(--fs-caption); }
+.processing-report-status { font-size: var(--fs-caption); white-space: nowrap; }
+
 .automation-activity {
   margin-bottom: var(--space-6);
   padding: var(--space-4);

@@ -4,7 +4,6 @@ import type { Project } from '../../main/types';
 import type { PlaneProjectEvent } from '../../main/automation-types';
 import type { WorkflowDefinition, WorkflowRun, WorkflowStageMode, WorkflowTaskKind } from '../../main/workflow-types';
 import type { LocalAiProgram } from '../../main/local-ai-types';
-import { AutomationActivity } from './automation-activity';
 import { EventRulesView } from './event-rules-view';
 
 const api = window.api.workflow;
