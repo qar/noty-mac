@@ -110,6 +110,7 @@ function loadClient(fetchImpl) {
     static isSupported() { return true; }
     constructor(options) { super(); notices.push(options); nativeNotifications.push(this); }
     show() {}
+    close() { this.emit('close'); }
   }
   const context = {
     module: { exports: {} }, console, AbortController, TextDecoder, Buffer,
@@ -226,6 +227,54 @@ test('ntfy delivery deduplicates per subscription without coalescing events for 
   await client.handleNotification({ id: 'legacy', name: 'AI' }, { id: 'old', message: 'done\ntmux: %1' });
   assert.equal(state.notifications[0].type, 'tmux-agent');
   assert.equal(state.notifications[0].metadata.tmux.target, '%1');
+});
+
+test('Plane ignores the authenticated event actor and keeps changes made by someone else', async () => {
+  const requests = [];
+  const { client, state, notices } = loadClient(async (url, options) => {
+    requests.push({ url, key: options.headers['X-API-Key'] });
+    return url.endsWith('/users/me/') ? Response.json({ id: 'self' }) : new Response('');
+  });
+  const source = { ...channel, encryptedPlaneApiKey: Buffer.from('personal-key').toString('base64') };
+  state.channels = [source];
+  const message = actor => JSON.stringify({ event: 'issue_comment', action: 'updated',
+    data: { created_by: 'self', updated_by: actor, comment_stripped: 'Edit' }, activity: { actor: { id: actor } } });
+  const own = { id: 'own', time: 1780000000, message: message('self') };
+  await client.handleNotification(source, own);
+  await client.startSSEConnection(source);
+  await client.handleNotification(source, own);
+  await client.handleNotification(source, { id: 'peer', message: message('peer') });
+  assert.deepEqual(state.notifications.map(item => item.ntfyId), ['peer']);
+  assert.deepEqual(state.ignoredNtfy.map(item => item.ntfyId), ['own']);
+  assert.equal(state.notifications[0].metadata.plane.actorId, 'peer');
+  assert.equal(notices.length, 1);
+  assert.deepEqual(requests[0], { url: `${channel.planeBaseUrl}/api/v1/users/me/`, key: 'personal-key' });
+  assert.match(requests[1].url, /since=1780000000$/);
+  assert.equal(requests.length, 2);
+});
+
+test('a recovered attachment is discarded once its Plane actor is confirmed as the current user', async () => {
+  let available = false;
+  let downloads = 0;
+  const { client, state, notices } = loadClient(async url => {
+    if (url.endsWith('/users/me/')) return Response.json({ id: 'self' });
+    downloads++;
+    return available ? Response.json({ event: 'issue_comment', action: 'updated', data: { updated_by: 'self' } })
+      : new Response('', { status: 410 });
+  });
+  const source = { ...channel, encryptedPlaneApiKey: Buffer.from('personal-key').toString('base64') };
+  state.channels = [source];
+  const data = { id: 'own-attachment', message: 'Attachment', attachment: { url: 'https://ntfy.example/file/comment.json' } };
+  await client.receiveNotification(source, data);
+  const [placeholder] = state.notifications;
+  assert.equal(placeholder.metadata.plane.attachment.status, 'error');
+  available = true;
+  await client.retryAttachment(placeholder.id);
+  await client.receiveNotification(source, data);
+  assert.equal(downloads, 2);
+  assert.deepEqual(state.notifications, []);
+  assert.equal(notices.length, 1);
+  assert.equal(client.systemNotifications.size, 0);
 });
 
 test('ntfy preserves a separate terminal source after stripping custom fields in transit', async () => {

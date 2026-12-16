@@ -119,7 +119,24 @@ test('concurrent database connections publish and claim each offline local notif
   assert.equal((await database.list()).length, records.length);
 });
 
-test('indexed tray count matches task and pane grouping after acknowledgement and restore', async t => {
+test('foreground candidates stay hidden during verification and discarded deliveries stay deduplicated', async t => {
+  const { database } = await fixture(t);
+  const candidate = name => item(name, { channelId: 'local-tmux', metadata: { tmuxFocus: { serverId: '51:123', sessionId: '$4' } } });
+  await database.insert(candidate('focused'), 'local');
+  await database.insert(candidate('background'), 'local');
+  assert.deepEqual(await database.list(), []);
+  assert.equal(await database.pendingGroupCount(), 0);
+  const received = await database.takeLocal(100, async entry => {
+    assert.equal(await database.get(entry.id), null);
+    return entry.id === 'focused';
+  });
+  assert.deepEqual(received.map(record => record.id), ['background']);
+  assert.deepEqual((await database.list()).map(record => record.id), ['background']);
+  assert.equal(await database.pendingGroupCount(), 1);
+  assert.equal(await database.insert(candidate('focused'), 'local'), false);
+});
+
+test('tray count matches task and pane grouping after acknowledgement and restore', async t => {
   const { database } = await fixture(t);
   for (const id of ['pane-a', 'pane-b']) await database.insert(item(id, { metadata: { tmux: { target: '%94' } } }));
   for (const id of ['comment-a', 'comment-b']) await database.insert(item(id, {

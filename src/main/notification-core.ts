@@ -168,6 +168,7 @@ export function normalizePlaneNotification(channel: ChannelOptions, rawPayload: 
   const actorId = id(activity.actor) || id(payload.actor)
     || (['create', 'created'].includes(action) ? id(data.created_by)
       : ['update', 'updated'].includes(action) ? id(data.updated_by) : '');
+  const baseUrl = safeWebUrl(channel.planeBaseUrl)?.replace(/\/+$/, '');
   const issueDetails = planeIssueDetails(event === 'issue' ? data : issue, project);
   if (!issueDetails.issueIdentifier && url) {
     const identifier = new URL(url).pathname.match(/\/browse\/([\w-]+-\d+)\/?$/)?.[1];
@@ -196,6 +197,7 @@ export function normalizePlaneNotification(channel: ChannelOptions, rawPayload: 
     metadata: { plane: {
       deliveryId: text(payload.delivery_id), event, action, field, issueId, projectId, workspaceSlug, url, rawPayload,
       ...issueDetails,
+      ...(baseUrl ? { baseUrl } : {}),
       ...(actorId ? { actorId } : {}),
       ...(commentAuthor ? { commentAuthor } : {}),
       ...(commentCreatedAt ? { commentCreatedAt } : {}),

@@ -6,7 +6,7 @@ const plane = (id, issueId, timestamp, extra = {}) => ({ id, type: 'plane', chan
   message: id, timestamp, read: false, metadata: { plane: { issueId, workspaceSlug: 'rti-tek', ...extra } } });
 const tmux = (id, target, timestamp, source = 'project') => ({ id, channelId: 'tmux', title: id,
   message: id, timestamp, read: false, metadata: { tmux: { target }, project: { name: source } } });
-const ids = groups => groups.map(group => group.map(item => item.id));
+const ids = groups => groups.map(group => group.items.map(item => item.id));
 
 test('interleaved task and pane events group globally with newest groups and entries first', () => {
   const items = [plane('p-old', 'issue-a', 1), tmux('t-new', '%31', 5), plane('p-other', 'issue-b', 3),
@@ -42,4 +42,25 @@ test('source pane groups include different review worktrees and legacy message t
 
 test('missing task or pane identities never merge unrelated notifications', () => {
   assert.equal(groupNotifications([plane('a', '', 1), plane('b', '', 2), tmux('c', '', 3), tmux('d', '', 4)]).length, 4);
+});
+
+test('known pane aliases and headless thread messages join a pane across pending and history', () => {
+  const threadId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const stamped = tmux('stamped', '%31', 4);
+  Object.assign(stamped.metadata.tmux, { paneId: '%31', serverId: '51:123', session: 'dev', window: '1', pane: '2' });
+  stamped.metadata.agent = { sourceThreadId: threadId };
+  const targetless = { ...tmux('thread', '', 1), metadata: { agent: { originThreadId: threadId } } };
+  const older = { ...tmux('named', 'dev:1.2', 3), read: true };
+  assert.deepEqual(ids(groupNotifications([tmux('other', '%32', 2), targetless, older, stamped])),
+    [['stamped', 'named', 'thread'], ['other']]);
+  const restarted = tmux('restarted', '%31', 5);
+  restarted.metadata.tmux = { ...stamped.metadata.tmux, serverId: '81:456' };
+  assert.deepEqual(ids(groupNotifications([older, stamped, restarted])), [['restarted'], ['stamped'], ['named']]);
+});
+
+test('Plane aliases are shared across subscriptions only when the task deployment and workspace match', () => {
+  const main = plane('main', 'issue-a', 3, { url: 'https://host/plane/rti-tek/projects/project/issues/issue-a/', issueIdentifier: 'APP-8' });
+  const browse = { ...plane('browse', '', 1, { url: 'https://host/plane/rti-tek/browse/APP-8/' }), channelId: 'alternate' };
+  const other = plane('other', 'issue-a', 2, { url: 'https://host/another/rti-tek/projects/project/issues/issue-a/', issueIdentifier: 'APP-8' });
+  assert.deepEqual(ids(groupNotifications([main, browse, other])), [['main', 'browse'], ['other']]);
 });

@@ -8,7 +8,7 @@ const { _electron: electron } = require('playwright');
 
 function publish(command, id, message) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, [], { env: { ...process.env, NOTY_TRANSPORT: 'local', NOTY_DATABASE_PATH: '' }, stdio: ['pipe', 'ignore', 'pipe'] });
+    const child = spawn(command, [], { env: { ...process.env, CODEX_THREAD_ID: '', NOTY_TRANSPORT: 'local', NOTY_DATABASE_PATH: '' }, stdio: ['pipe', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr.on('data', data => { stderr += data; });
     child.on('error', reject);

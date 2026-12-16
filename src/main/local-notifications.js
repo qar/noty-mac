@@ -1,8 +1,9 @@
 class LocalNotifications {
-  constructor(database, onNotification, { interval = 500, onError = error => console.error('[local-notifications]', error.message) } = {}) {
+  constructor(database, onNotification, { interval = 500, shouldDiscard, onError = error => console.error('[local-notifications]', error.message) } = {}) {
     this.database = database;
     this.onNotification = onNotification;
     this.interval = interval;
+    this.shouldDiscard = shouldDiscard;
     this.onError = onError;
   }
 
@@ -11,7 +12,7 @@ class LocalNotifications {
     this.polling = (async () => {
       let batch;
       do {
-        batch = await this.database.takeLocal();
+        batch = await this.database.takeLocal(100, this.shouldDiscard);
         for (const item of batch) this.onNotification(item);
       } while (batch.length === 100 && !this.stopped);
     })().finally(() => { this.polling = null; });
