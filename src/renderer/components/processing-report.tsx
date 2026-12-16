@@ -12,10 +12,12 @@ export function ProcessingReportView({
   const [error, setError] = useState('');
 
   useEffect(() => {
+    const processingReport = window.api?.automation?.processingReport;
+    if (!processingReport) return;
     let active = true;
     const load = async (): Promise<void> => {
       try {
-        const next = await window.api.automation.processingReport();
+        const next = await processingReport();
         if (!active) return;
         setReport(next);
         setError('');
@@ -26,11 +28,11 @@ export function ProcessingReportView({
     };
     void load();
     const timer = window.setInterval(() => void load(), POLL_MS);
-    const stop = window.api.workflow.onUpdated(() => void load());
+    const stop = window.api.workflow?.onUpdated?.(() => void load());
     return () => {
       active = false;
       window.clearInterval(timer);
-      stop();
+      stop?.();
     };
   }, []);
 
@@ -68,7 +70,7 @@ function ReportGroup({
 }) {
   return (
     <div className="processing-report-group">
-      <h3>{title}</h3>
+        <h3>{title === '正在处理' ? '活跃任务' : title}</h3>
       {items.length ? (
         <ul className="processing-report-list">
           {items.map((item) => (

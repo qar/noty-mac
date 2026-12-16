@@ -27,6 +27,7 @@ export class ProcessingReportService {
   }
 
   private async listTmuxItems(): Promise<ProcessingReportItem[]> {
+    if (process.env.NOTY_TEST_USER_DATA) return [];
     let listing = '';
     try {
       listing = await execTmux([

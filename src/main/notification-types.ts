@@ -39,7 +39,6 @@ export interface PlaneEvent {
   url: string | null;
   rawPayload: string;
   baseUrl?: string;
-  actorId?: string;
   issueIdentifier?: string;
   issueName?: string;
   commentAuthor?: string;
