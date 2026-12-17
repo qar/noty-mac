@@ -122,6 +122,7 @@ contextBridge.exposeInMainWorld('api', {
     completeTask: (runId, taskId, input) => ipcRenderer.invoke('workflow:complete-task', runId, taskId, input),
     skipTask: (runId, taskId, reason) => ipcRenderer.invoke('workflow:skip-task', runId, taskId, reason),
     executeTask: (runId, taskId) => ipcRenderer.invoke('workflow:execute-task', runId, taskId),
+    liveOutput: (runId, taskId) => ipcRenderer.invoke('workflow:live-output', runId, taskId),
     cancelTask: (runId, taskId) => ipcRenderer.invoke('workflow:cancel-task', runId, taskId),
     cleanupRun: (runId) => ipcRenderer.invoke('workflow:cleanup-run', runId),
     onUpdated: (callback) => {
@@ -142,6 +143,7 @@ contextBridge.exposeInMainWorld('api', {
     selectRepository: () => ipcRenderer.invoke('automation:select-repository'),
     openDirectory: () => ipcRenderer.invoke('automation:open-directory'),
     retry: (runId) => ipcRenderer.invoke('automation:retry', runId),
+    processingReport: () => ipcRenderer.invoke('automation:processing-report'),
   },
 
   // AI 集成向导 (Settings > AI 集成)

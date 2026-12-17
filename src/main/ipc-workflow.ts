@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { AutomationService } from './automation-service';
 import { getEventProjectChoices } from './automation-rules';
 import type { AppNotification } from './notification-types';
+import { ProcessingReportService } from './processing-report-service';
 import { WorkflowService } from './workflow-service';
 import type { CompleteWorkflowTaskInput, WorkflowDefinition, WorkflowRunInput } from './workflow-types';
 
@@ -15,6 +16,7 @@ export function registerWorkflowIpc(readChannelNotifications: (channelId: string
     }
   };
   const automation = new AutomationService(service, path.join(app.getPath('userData'), 'automations'), changed);
+  const reports = new ProcessingReportService(path.join(app.getPath('userData'), 'processing-report.json'));
   ipcMain.handle('automation:snapshot', () => automation.snapshot());
   ipcMain.handle('automation:save-rule', (_event, value) => automation.saveProjectRule(value));
   ipcMain.handle('automation:projects', async (_event, channelId: unknown) => {
@@ -31,6 +33,7 @@ export function registerWorkflowIpc(readChannelNotifications: (channelId: string
     if (error) throw new Error(error);
   });
   ipcMain.handle('automation:retry', (_event, id: string) => automation.retry(id));
+  ipcMain.handle('automation:processing-report', () => reports.collect(service.snapshot().runs));
   ipcMain.handle('workflow:snapshot', () => service.snapshot());
   ipcMain.handle('workflow:save', (_event, value: WorkflowDefinition) => {
     const result = service.saveDefinition(value); changed(); return result;
@@ -47,6 +50,7 @@ export function registerWorkflowIpc(readChannelNotifications: (channelId: string
   ipcMain.handle('workflow:execute-task', async (event, runId: string, taskId: string) => {
     const result = await service.execute(runId, taskId, event.sender); changed(); return result;
   });
+  ipcMain.handle('workflow:live-output', (_event, runId: string, taskId: string) => service.liveOutput(runId, taskId));
   ipcMain.handle('workflow:cancel-task', (_event, runId: string, taskId: string) =>
     service.cancel(runId, taskId)
   );

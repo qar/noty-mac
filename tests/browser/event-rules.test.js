@@ -38,11 +38,13 @@ test('project event rules batch Plane updates in one worktree and route matching
   await fs.writeFile(agent, `const fs = require('node:fs');
 const prompt = fs.readFileSync(0, 'utf8');
 fs.appendFileSync(process.env.NOTY_RULE_TEST_LOG, JSON.stringify({ argv: process.argv.slice(2), prompt, cwd: process.cwd() }) + '\\n');
+process.stdout.write('LIVE agent started\\n');
 if (prompt.includes('Hold the agent')) {
   const timer = setInterval(() => {
     if (fs.existsSync(process.env.NOTY_RULE_TEST_RELEASE)) clearInterval(timer);
   }, 25);
 }
+if (prompt.includes('Fail the agent') && !prompt.includes('Continue after failure')) process.exit(1);
 `);
   const program = id => ({
     id, name: id, executable: process.execPath, args: [agent, id], enabled: true, versionArgs: [],
@@ -73,6 +75,7 @@ if (prompt.includes('Hold the agent')) {
   let page = await launch();
   source.send('plane', 'sample', planeData('created', PROJECT, 'Previous sensor task'));
   await page.getByRole('button', { name: '事件自动化', exact: true }).click();
+  await page.getByRole('heading', { name: '活跃任务', exact: true }).waitFor();
   const createRule = async ({ title, channel, project, programName, prompt, repositoryPath, args, event }) => {
     await page.getByRole('button', { name: '新建规则', exact: true }).click();
     await page.getByLabel('规则名称').fill(title);
@@ -113,6 +116,9 @@ if (prompt.includes('Hold the agent')) {
     const run = planeRun(runs);
     return run?.tasks.agent.status === 'running' && run;
   });
+  await page.getByRole('button', { name: 'Selected Plane task' }).first().click();
+  await page.getByRole('region', { name: '执行输出' }).getByText('LIVE agent started').waitFor();
+  await page.getByRole('button', { name: '规则', exact: true }).click();
   source.send('plane', 'plane-repeat-first', first);
   source.send('plane', 'plane-self', update('self', 'Self update', { id: SELF }));
   const second = update('second', 'Second Plane change');
@@ -124,7 +130,7 @@ if (prompt.includes('Hold the agent')) {
   source.send('ntfy', 'ntfy-match', selected);
   source.send('ntfy', 'ntfy-match', selected);
   source.send('ntfy', 'plain-ntfy-match', { title: 'sensor update', message: 'Plain ntfy body' });
-  await waitForWorkflow(page, runs => planeRun(runs)?.automation.projectEvents?.pending.length === 3);
+  await waitForWorkflow(page, runs => planeRun(runs)?.automation.projectEvents?.pending.length === 4);
   await fs.writeFile(release, '');
   const runs = await waitForRuns(page, 3);
   assert.equal(runs.length, 3);
@@ -140,8 +146,8 @@ if (prompt.includes('Hold the agent')) {
   assert.match(planeCall.prompt, /Plane task body/);
   assert.ok(planeCall.cwd.startsWith(`${worktrees}${path.sep}`));
   assert.equal(followUp.cwd, planeCall.cwd);
-  assert.match(followUp.prompt, /Second Plane change[\s\S]*Third Plane change/);
-  assert.doesNotMatch(followUp.prompt, /Self update|Hold the agent/);
+  assert.match(followUp.prompt, /Self update[\s\S]*Second Plane change[\s\S]*Third Plane change/);
+  assert.doesNotMatch(followUp.prompt, /Hold the agent/);
   assert.equal((await fs.readdir(worktrees)).length, 1);
   assert.equal(execFileSync('git', ['-C', planeCall.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), commit);
   const ntfyCall = finishedCalls.find(call => call.prompt.includes('Use the ntfy instructions.'));
@@ -170,6 +176,16 @@ if (prompt.includes('Hold the agent')) {
   });
   assert.equal(received, true);
   assert.equal((await page.evaluate(() => window.api.workflow.snapshot())).runs.length, 3);
+
+  source.send('plane', 'plane-fail', update('fail', 'Fail the agent'));
+  await waitForWorkflow(page, runs => planeRun(runs)?.tasks.agent.status === 'failed');
+  source.send('plane', 'plane-after-fail', update('after-fail', 'Continue after failure'));
+  const recovered = await waitForWorkflow(page, runs => {
+    const run = planeRun(runs);
+    return run?.tasks.agent.status === 'succeeded' && run.tasks.agent.attempts.length >= 4 && run;
+  });
+  assert.equal(recovered.id, running.id);
+  assert.match((await calls()).at(-1).prompt, /Fail the agent[\s\S]*Continue after failure/);
 
   await fs.rm(release);
   source.send('plane', 'plane-interrupt', update('interrupt', 'Hold the agent during shutdown'));
@@ -207,7 +223,7 @@ if (prompt.includes('Hold the agent')) {
     event: 'issue_comment', action: 'created', workspace_slug: 'test',
     data: { id: 'comment-1', issue: ISSUE, project: PROJECT, comment_stripped: 'Arrived after cleanup' },
   }) });
-  await waitForWorkflow(page, runs => planeRun(runs)?.tasks.agent.attempts.length === 5 && planeRun(runs).status === 'completed');
+  await waitForWorkflow(page, runs => planeRun(runs)?.tasks.agent.attempts.length === 7 && planeRun(runs).status === 'completed');
   assert.match((await calls()).at(-1).prompt, /Arrived after cleanup/);
   assert.match((await calls()).at(-1).prompt, /Selected Plane task/);
   assert.equal(execFileSync('git', ['-C', planeCall.cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), worktreeCommit);
@@ -241,10 +257,6 @@ async function notificationServer() {
   const streams = new Map();
   let resolveReady;
   const server = http.createServer((request, response) => {
-    if (request.url === '/api/v1/users/me/' && request.headers['x-api-key'] === 'fixture-key') {
-      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: SELF }));
-      return;
-    }
     const topic = /^\/(plane|ntfy)\/json/.exec(request.url)?.[1];
     if (!topic) {
       response.writeHead(404).end();

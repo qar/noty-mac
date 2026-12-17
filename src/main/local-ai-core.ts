@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process';
 import { constants as fsConstants, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -150,9 +151,31 @@ function argumentsWithModel({ executable, args, model }: LocalAiProgram): string
   return options.concat(args.slice(end));
 }
 
+export function overlayMissingProxy(
+  env: NodeJS.ProcessEnv,
+  source: NodeJS.ProcessEnv
+): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env };
+  for (const key of PROXY_KEYS) {
+    const upper = key;
+    const lower = key.toLowerCase();
+    const value = next[upper] || next[lower] || source[upper] || source[lower];
+    if (!value) continue;
+    if (!next[upper]) next[upper] = value;
+    if (!next[lower]) next[lower] = value;
+  }
+  return next;
+}
+
+export function resolveLocalAiBaseEnvironment(
+  baseEnvironment: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  return overlayMissingProxy({ ...baseEnvironment }, readInteractiveShellProxy());
+}
+
 export function buildLocalAiEnvironment(
   program: LocalAiProgram,
-  baseEnvironment: NodeJS.ProcessEnv = process.env
+  baseEnvironment: NodeJS.ProcessEnv = resolveLocalAiBaseEnvironment()
 ): LocalAiEnvironmentResult {
   const env: NodeJS.ProcessEnv = { ...baseEnvironment };
   env.PATH = augmentExecutablePath(baseEnvironment.PATH);
@@ -161,14 +184,18 @@ export function buildLocalAiEnvironment(
     env[entry.key] = entry.value;
   }
 
-  if (program.proxy.mode !== 'inherit') {
+  const replaceProxy =
+    program.proxy.mode === 'none' ||
+    (program.proxy.mode === 'custom' && hasCustomProxyValues(program.proxy));
+
+  if (replaceProxy) {
     for (const key of PROXY_KEYS) {
       delete env[key];
       delete env[key.toLowerCase()];
     }
   }
 
-  if (program.proxy.mode === 'custom') {
+  if (program.proxy.mode === 'custom' && hasCustomProxyValues(program.proxy)) {
     assignProxy(env, 'HTTP_PROXY', program.proxy.httpProxy);
     assignProxy(env, 'HTTPS_PROXY', program.proxy.httpsProxy);
     assignProxy(env, 'ALL_PROXY', program.proxy.allProxy);
@@ -364,10 +391,61 @@ function numberInRange(
   return value;
 }
 
+function hasCustomProxyValues(proxy: LocalAiProxySettings): boolean {
+  return Boolean(proxy.httpProxy || proxy.httpsProxy || proxy.allProxy || proxy.noProxy);
+}
+
 function assignProxy(env: NodeJS.ProcessEnv, key: string, value: string): void {
   if (!value) return;
   env[key] = value;
   env[key.toLowerCase()] = value;
+}
+
+let interactiveShellProxy: NodeJS.ProcessEnv | undefined;
+
+function readInteractiveShellProxy(): NodeJS.ProcessEnv {
+  if (interactiveShellProxy) return interactiveShellProxy;
+  interactiveShellProxy = {};
+  try {
+    const result = spawnSync(
+      '/bin/zsh',
+      ['-ic', 'export -p'],
+      {
+        encoding: 'utf8',
+        timeout: 8000,
+        env: {
+          HOME: process.env.HOME ?? '',
+          USER: process.env.USER ?? '',
+          LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
+          SHELL: '/bin/zsh',
+          TERM: 'dumb',
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          LANG: process.env.LANG ?? 'C.UTF-8',
+        },
+      }
+    );
+    const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+    for (const line of text.split('\n')) {
+      const match = line.match(/^export ([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (!match) continue;
+      const key = match[1];
+      if (!PROXY_KEYS.includes(key.toUpperCase() as (typeof PROXY_KEYS)[number])) continue;
+      interactiveShellProxy[key] = unquoteShellValue(match[2]);
+    }
+  } catch {
+    interactiveShellProxy = {};
+  }
+  return interactiveShellProxy;
+}
+
+function unquoteShellValue(value: string): string {
+  if (
+    (value.startsWith("'") && value.endsWith("'")) ||
+    (value.startsWith('"') && value.endsWith('"'))
+  ) {
+    return value.slice(1, -1);
+  }
+  return value;
 }
 
 function addProxySecrets(secrets: string[], proxy: string): void {

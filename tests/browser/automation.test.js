@@ -153,10 +153,11 @@ if (prompt === 'Confirm the selected model') {
   plane.send('sensor-assigned', issueEvent(SENSOR, 'Sensor', { field: 'assignees', new_identifier: USER }));
   plane.send('sensor-assigned-again', issueEvent(SENSOR, 'Sensor', { field: 'assignees', new_identifier: USER }));
   await waitForRun(page, 'Sensor', 'failed', 'pull-request');
+  await page.getByText('当前没有正在处理的工单', { exact: true }).waitFor();
   await application.close();
   application = null;
   page = await launch();
-  await page.getByRole('button', { name: /Sensor.*失败/ }).click();
+  await page.locator('.workflow-run-link').filter({ hasText: 'Sensor' }).click();
   await page.getByRole('button', { name: '重试失败步骤' }).click();
   await waitForRun(page, 'Sensor', 'failed', 'comment');
   await page.getByRole('button', { name: '重试失败步骤' }).click();

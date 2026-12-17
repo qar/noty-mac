@@ -8,6 +8,7 @@ const {
   buildLocalAiArguments,
   buildLocalAiEnvironment,
   normalizeLocalAiProgram,
+  overlayMissingProxy,
   redactLocalAiOutput,
   redactLocalAiStreamingOutput,
   resolveLocalAiExecutable,
@@ -138,6 +139,49 @@ test('merges custom proxy values in both cases and collects secrets', () => {
   );
   assert.equal(withoutProxy.env.HTTP_PROXY, undefined);
   assert.equal(withoutProxy.env.http_proxy, undefined);
+});
+
+test('keeps inherited proxy when custom fields are empty after a decrypt miss', () => {
+  const inherited = {
+    PATH: '/usr/bin',
+    HTTP_PROXY: 'http://127.0.0.1:7897',
+    http_proxy: 'http://127.0.0.1:7897',
+    HTTPS_PROXY: 'http://127.0.0.1:7897',
+    https_proxy: 'http://127.0.0.1:7897',
+    ALL_PROXY: 'socks5://127.0.0.1:7897',
+    all_proxy: 'socks5://127.0.0.1:7897',
+  };
+  const { env } = buildLocalAiEnvironment(
+    program({
+      proxy: {
+        mode: 'custom',
+        httpProxy: '',
+        httpsProxy: '',
+        allProxy: '',
+        noProxy: '',
+      },
+    }),
+    inherited
+  );
+  assert.equal(env.HTTP_PROXY, inherited.HTTP_PROXY);
+  assert.equal(env.HTTPS_PROXY, inherited.HTTPS_PROXY);
+  assert.equal(env.ALL_PROXY, inherited.ALL_PROXY);
+});
+
+test('fills missing proxy values from a shell snapshot without overwriting custom ones', () => {
+  const env = overlayMissingProxy(
+    { PATH: '/usr/bin', HTTP_PROXY: 'http://custom' },
+    {
+      HTTP_PROXY: 'http://127.0.0.1:7897',
+      HTTPS_PROXY: 'http://127.0.0.1:7897',
+      ALL_PROXY: 'socks5://127.0.0.1:7897',
+      http_proxy: 'http://127.0.0.1:7897',
+    }
+  );
+  assert.equal(env.HTTP_PROXY, 'http://custom');
+  assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:7897');
+  assert.equal(env.ALL_PROXY, 'socks5://127.0.0.1:7897');
+  assert.equal(env.https_proxy, 'http://127.0.0.1:7897');
 });
 
 test('redacts complete secrets and withholds a secret split across stream chunks', () => {

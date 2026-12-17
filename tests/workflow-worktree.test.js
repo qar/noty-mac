@@ -9,6 +9,7 @@ const { promisify } = require('node:util');
 const exec = promisify(execFile);
 const {
   createWorkflowContexts,
+  hasWorkflowContext,
   removeCleanWorkflowContexts,
 } = require('../dist/main/workflow-worktree');
 
@@ -55,6 +56,27 @@ test('refuses to remove a dirty execution context', async (t) => {
   await fs.writeFile(path.join(contexts[0].directory, 'change.txt'), 'dirty');
   await assert.rejects(() => removeCleanWorkflowContexts(contexts), /未提交修改/);
   assert.equal((await fs.stat(contexts[0].directory)).isDirectory(), true);
+});
+
+test('reuses a worktree after its branch is renamed', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'noty-workflow-rename-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const repo = await repository(root, 'repo');
+  const worktrees = path.join(root, 'worktrees');
+  const contexts = await createWorkflowContexts({
+    repositories: [{ alias: 'app', projectId: repo, baseBranch: 'main' }],
+    runInput: { title: 'Rename' }, workflowName: 'Charts',
+    runId: '11223344-rest', rootDirectory: worktrees, reuseExisting: true,
+  });
+  await exec('git', ['-C', contexts[0].directory, 'checkout', '-b', 'bugfix/renamed-task']);
+  assert.equal(await hasWorkflowContext(contexts[0]), true);
+  const reused = await createWorkflowContexts({
+    repositories: [{ alias: 'app', projectId: repo, baseBranch: 'main' }],
+    runInput: { title: 'Rename' }, workflowName: 'Charts',
+    runId: '11223344-rest', rootDirectory: worktrees, reuseExisting: true,
+  });
+  assert.equal(reused[0].directory, contexts[0].directory);
+  assert.equal((await exec('git', ['-C', reused[0].directory, 'branch', '--show-current'])).stdout.trim(), 'bugfix/renamed-task');
 });
 
 test('rolls back contexts when a later repository is invalid', async (t) => {

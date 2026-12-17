@@ -677,6 +677,7 @@ async function syncTmuxToWorkspaces() {
 
 function buildTrayContextMenu() {
   const tmuxAvailable = tmuxProbe.available;
+  const activeAutomationCount = automation?.activeRunCount?.() || 0;
   const syncItem = {
     label: '同步 tmux 到工作区',
     enabled: tmuxAvailable,
@@ -700,7 +701,7 @@ function buildTrayContextMenu() {
       click: () => openMainInterface()
     },
     {
-      label: '事件自动化',
+      label: activeAutomationCount ? '事件自动化 · ' + activeAutomationCount + ' 个进行中' : '事件自动化',
       click: () => openMainInterface('automation')
     },
     { type: 'separator' },

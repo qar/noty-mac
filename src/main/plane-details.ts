@@ -11,7 +11,6 @@ export function migratePlaneCredentials(channels: Channel[], legacy: { baseUrl?:
 
 export class PlaneDetailsClient {
   private projects = new Map<string, Promise<unknown>>();
-  private users = new Map<string, { key: string; result: Promise<string>; retryAfter: number }>();
 
   constructor(private fetchImpl: typeof fetch = fetch) {}
 
@@ -24,27 +23,6 @@ export class PlaneDetailsClient {
       throw new Error(`Plane HTTP ${response.status}`);
     }
     return response.json();
-  }
-
-  currentUserId(channel: Channel, apiKey: string): Promise<string> {
-    const base = safeWebUrl(channel.planeBaseUrl)?.replace(/\/+$/, '');
-    if (!base || !apiKey) return Promise.resolve('');
-    const key = JSON.stringify([base, apiKey]);
-    const cached = this.users.get(channel.id);
-    if (cached?.key === key && Date.now() < cached.retryAfter) return cached.result;
-
-    const entry = { key, retryAfter: Infinity, result: this.readJson(`${base}/api/v1/users/me/`, apiKey, 4000)
-      .then(user => {
-        if (user && typeof user === 'object' && 'id' in user && typeof user.id === 'string' && user.id.trim()) {
-          return user.id.trim();
-        }
-        throw new Error('Missing Plane user ID');
-      }).catch(() => {
-        entry.retryAfter = Date.now() + 60000;
-        return '';
-      }) };
-    this.users.set(channel.id, entry);
-    return entry.result;
   }
 
   async read(channel: Channel, plane: PlaneEvent, apiKey: string): Promise<{ issueIdentifier?: string; issueName?: string }> {

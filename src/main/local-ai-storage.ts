@@ -29,9 +29,9 @@ function protectProgramSecrets(program: LocalAiProgram): LocalAiProgram {
     })),
     proxy: {
       ...program.proxy,
-      httpProxy: protectSecret(program.proxy.httpProxy),
-      httpsProxy: protectSecret(program.proxy.httpsProxy),
-      allProxy: protectSecret(program.proxy.allProxy),
+      httpProxy: protectProxyValue(program.proxy.httpProxy),
+      httpsProxy: protectProxyValue(program.proxy.httpsProxy),
+      allProxy: protectProxyValue(program.proxy.allProxy),
     },
   };
 }
@@ -63,6 +63,9 @@ function revealProgramSecrets(value: unknown): unknown {
 
 function protectSecret(value: string): string {
   if (!value) return '';
+  if (value.startsWith(ENCRYPTED_PREFIX) || value.startsWith(PLAINTEXT_PREFIX)) {
+    return value;
+  }
   try {
     if (safeStorage.isEncryptionAvailable()) {
       return ENCRYPTED_PREFIX + safeStorage.encryptString(value).toString('base64');
@@ -71,6 +74,23 @@ function protectSecret(value: string): string {
     console.warn('[local-ai] secure storage unavailable:', error);
   }
   return PLAINTEXT_PREFIX + value;
+}
+
+function protectProxyValue(value: string): string {
+  if (!value) return '';
+  if (value.startsWith(ENCRYPTED_PREFIX) || value.startsWith(PLAINTEXT_PREFIX)) {
+    return value;
+  }
+  return proxyHasUserinfo(value) ? protectSecret(value) : PLAINTEXT_PREFIX + value;
+}
+
+function proxyHasUserinfo(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return Boolean(parsed.username || parsed.password);
+  } catch {
+    return /:\/\/[^/@]+@/.test(value);
+  }
 }
 
 function revealPossibleSecret(value: unknown): unknown {

@@ -18,6 +18,7 @@ import type { AppPreferences } from '../main/settings-types';
 import type { AppNotification, Channel, ChannelOptions } from '../main/notification-types';
 import type { CompleteWorkflowTaskInput, WorkflowDefinition, WorkflowRun, WorkflowRunInput, WorkflowSnapshot } from '../main/workflow-types';
 import type { AutomationRulesSnapshot, EventProjectChoice, ProjectEventDraft } from '../main/automation-rules';
+import type { ProcessingReport } from '../main/processing-report';
 
 export type { AppPreferences } from '../main/settings-types';
 
@@ -90,10 +91,13 @@ export interface AppApi {
     completeTask(runId: string, taskId: string, input: CompleteWorkflowTaskInput): Promise<WorkflowRun>;
     skipTask(runId: string, taskId: string, reason: string): Promise<WorkflowRun>;
     executeTask(runId: string, taskId: string): Promise<WorkflowRun>;
+    liveOutput(runId: string, taskId: string): Promise<{ attemptId: string; stdout: string; stderr: string } | null>;
     cancelTask(runId: string, taskId: string): Promise<boolean>;
     cleanupRun(runId: string): Promise<WorkflowRun>;
     onUpdated(callback: () => void): () => void;
-    onTaskOutput(callback: (event: { runId: string; taskId: string; output: string }) => void): () => void;
+    onTaskOutput(callback: (event: {
+      runId: string; taskId: string; attemptId: string; stream: 'stdout' | 'stderr'; output: string; truncated: boolean;
+    }) => void): () => void;
   };
   automation: {
     snapshot(): Promise<AutomationRulesSnapshot>;
@@ -102,6 +106,7 @@ export interface AppApi {
     selectRepository(): Promise<string | null>;
     openDirectory(): Promise<void>;
     retry(runId: string): Promise<void>;
+    processingReport(): Promise<ProcessingReport>;
   };
   getChannels(): Promise<Channel[]>;
   addChannel(name: string, url: string, options?: ChannelOptions): Promise<Channel[]>;

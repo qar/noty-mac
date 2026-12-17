@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { buildLocalAiArguments, buildLocalAiEnvironment, normalizeLocalAiProgram, resolveLocalAiExecutable, resolveLocalAiWorkingDirectory } from './local-ai-core';
 import { loadLocalAiPrograms } from './local-ai-storage';
-import { startLocalAiProcess } from './local-ai-process';
+import { startLocalAiProcess, type LocalAiProcessOutput } from './local-ai-process';
 import { matchesAutomationEvent, matchesAutomationWorkItem, matchesNtfyProject, ntfyProject, object, parseAutomationRule, projectRuleMarkdown, readAutomationEvent, readAutomationRules, ruleRevision, uuid, workItemContent } from './automation-rules';
 import type { AutomationRule, AutomationRulesSnapshot, ProjectEventDraft, ProjectEventRule, WorkItemContent } from './automation-rules';
 import { AutomationPlaneClient, planeIssueLink, planeIssueLocation } from './automation-plane';
@@ -122,7 +122,6 @@ export class AutomationService {
     };
     let error: string | undefined;
     let enqueued = false;
-    let ownEvent: Promise<boolean> | undefined;
     for (const { rule, modifiedAt } of entries) {
       if (!rule?.enabled || !afterRuleSave(timestamp, modifiedAt)) continue;
       if (rule.source) {
@@ -130,7 +129,6 @@ export class AutomationService {
           || (rule.events.length && !rule.events.includes(event.kind))) continue;
       } else if (!matchesAutomationEvent(rule, plane, event)) continue;
       try {
-        if (rule.source === 'plane' && await (ownEvent ??= this.plane.isOwnEvent(issue, plane.actorId))) continue;
         const needsDetails = !rule.source && ((rule.when.titleContains && !item.title) || (rule.when.labelId && !item.labels));
         if (needsDetails || (rule.source === 'plane' && !item.title && channel.encryptedPlaneApiKey)) {
           const data = await this.plane.read(issue).catch(error => {
@@ -216,6 +214,10 @@ export class AutomationService {
     this.wake();
   }
 
+  activeRunCount(): number {
+    return this.workflows.snapshot().runs.filter(run => run.automation && isActiveAutomationRun(run)).length;
+  }
+
   wake(): void {
     if (this.stopping) return;
     if (this.worker) {
@@ -248,7 +250,7 @@ export class AutomationService {
       this.current = { runId: run.id, taskId: task.taskId };
       try {
         const pending = this.workflows.execute(run.id, task.taskId, undefined,
-          (latest, signal) => this.execute(latest, task.taskId, signal));
+          (latest, signal, onOutput) => this.execute(latest, task.taskId, signal, onOutput));
         this.changed();
         await pending;
       } finally {
@@ -258,11 +260,13 @@ export class AutomationService {
     }
   }
 
-  private async execute(run: WorkflowRun, taskId: string, signal: AbortSignal): Promise<WorkflowExecutionResult> {
+  private async execute(
+    run: WorkflowRun, taskId: string, signal: AbortSignal, onOutput: (output: LocalAiProcessOutput) => void,
+  ): Promise<WorkflowExecutionResult> {
     const context = run.automation!;
     switch (taskId) {
       case AGENT:
-        return this.runAgent(run, signal);
+        return this.runAgent(run, signal, onOutput);
       case PREPARE:
         if (context.source !== 'ntfy' && context.delivery) {
           await this.plane.requireAssignee(context, signal);
@@ -296,7 +300,9 @@ export class AutomationService {
     }
   }
 
-  private async runAgent(run: WorkflowRun, signal: AbortSignal): Promise<WorkflowExecutionResult> {
+  private async runAgent(
+    run: WorkflowRun, signal: AbortSignal, onOutput: (output: LocalAiProcessOutput) => void,
+  ): Promise<WorkflowExecutionResult> {
     const context = run.automation!;
     const task = findTask(run.definition, AGENT);
     const saved = loadLocalAiPrograms().find(raw => object(raw).id === task.aiProgramId);
@@ -322,10 +328,16 @@ export class AutomationService {
     const process = startLocalAiProcess({
       executable: resolved.path, args: buildLocalAiArguments(program, prompt), promptMode: program.promptMode,
       prompt, workingDirectory: directory, env, secrets, timeoutMs: program.timeoutMs,
-    });
+    }, onOutput);
     signal.addEventListener('abort', () => process.cancel(), { once: true });
     const result = await process.completion;
-    if (result.status !== 'success') return { ...result, error: result.error ?? `agent 执行结束：${result.status}` };
+    if (result.status !== 'success') {
+      const stderr = result.stderr.trim().slice(-3000);
+      return {
+        ...result,
+        error: [result.error, stderr].filter(Boolean).join('\n') || `agent 执行结束：${result.status}`,
+      };
+    }
     if (plane?.delivery) {
       const lines = result.stdout.trim().split(/\r?\n/);
       if (lines.pop() !== READY_FOR_PR) return { ...result, status: 'failed', error: 'agent 未确认已完成任务并通过验证，请查看日志' };
@@ -409,4 +421,9 @@ function success(fields: Partial<WorkflowExecutionResult> = {}): WorkflowExecuti
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isActiveAutomationRun(run: WorkflowRun): boolean {
+  return run.status === 'active'
+    && Object.values(run.tasks).every(task => !['failed', 'interrupted'].includes(task.status));
 }

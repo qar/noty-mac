@@ -3,7 +3,6 @@ import type { Channel } from './notification-types';
 import type { PlaneAutomationRunContext } from './automation-types';
 import { object, uuid, workItemContent } from './automation-rules';
 import { safeWebUrl } from './notification-core';
-import { PlaneDetailsClient } from './plane-details';
 
 const store = require('./store');
 
@@ -25,27 +24,11 @@ export function planeIssueLink(issue: PlaneIssueLocation): string {
 }
 
 export class AutomationPlaneClient {
-  private readonly details: PlaneDetailsClient;
-
   constructor(
     private readonly channels: () => Channel[] = () => store.get('channels'),
     private readonly decrypt: (value: string) => string = value => safeStorage.decryptString(Buffer.from(value, 'base64')),
     private readonly fetchImpl: typeof fetch = fetch,
-  ) {
-    this.details = new PlaneDetailsClient(fetchImpl);
-  }
-
-  async isOwnEvent(issue: PlaneIssueLocation, actor: string | undefined): Promise<boolean> {
-    const actorId = uuid(actor);
-    if (!actorId) return false;
-    try {
-      const channel = this.channelFor(issue);
-      const key = this.apiKey(channel);
-      return uuid(await this.details.currentUserId(channel, key)) === actorId;
-    } catch {
-      return false;
-    }
-  }
+  ) {}
 
   async read(issue: PlaneIssueLocation, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const data = object(await this.request(issue, '', { signal }));
