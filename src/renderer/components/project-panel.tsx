@@ -1,4 +1,4 @@
-import { Bell, Folder, LayoutDashboard, LayoutGrid, Settings, Workflow } from 'lucide-react';
+import { Bell, Folder, LayoutDashboard, LayoutGrid, Settings, Workflow, Zap } from 'lucide-react';
 import type { Project } from '../../main/types';
 
 export const ALL_PROJECTS_ID = '__all_projects__';
@@ -12,6 +12,7 @@ interface ProjectPanelProps {
   onNotifications(): void;
   onSettings(): void;
   onWorkflows(): void;
+  onAutomation(): void;
   workflowActive: boolean;
 }
 
@@ -24,6 +25,7 @@ export function ProjectPanel({
   onNotifications,
   onSettings,
   onWorkflows,
+  onAutomation,
   workflowActive,
 }: ProjectPanelProps) {
   return (
@@ -88,6 +90,9 @@ export function ProjectPanel({
       <footer className="project-panel-footer">
         <button type="button" className="project-settings-button" onClick={onNotifications}>
           <Bell aria-hidden="true" /><span>提醒</span>
+        </button>
+        <button type="button" className="project-settings-button" onClick={onAutomation}>
+          <Zap aria-hidden="true" /><span>事件自动化</span>
         </button>
         <button
           type="button"

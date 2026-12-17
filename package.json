@@ -1,6 +1,6 @@
 {
   "name": "noty-mac",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "macOS 菜单栏应用，用于显示 ntfy.sh 通知",
   "main": "dist/main/index.js",
   "scripts": {
@@ -35,6 +35,7 @@
     "@vscode/sqlite3": "^5.1.14-vscode",
     "electron-store": "^8.1.0",
     "html-to-text": "^9.0.5",
+    "js-yaml": "^4.3.3",
     "lucide-react": "^1.28.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process';
 import { constants as fsConstants, promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -8,6 +9,7 @@ import type {
 } from './local-ai-types';
 
 export const LOCAL_AI_PROMPT_PLACEHOLDER = '{{prompt}}';
+const MODEL_PLACEHOLDER = '{{model}}';
 export const LOCAL_AI_DEFAULT_TIMEOUT_MS = 60_000;
 export const LOCAL_AI_MAX_TIMEOUT_MS = 30 * 60_000;
 export const LOCAL_AI_MAX_OUTPUT_CHARS = 256 * 1024;
@@ -65,6 +67,8 @@ export function normalizeLocalAiProgram(
   const id = expectedId ?? requiredText(value.id, '程序 ID', 128);
   const name = requiredText(value.name, '显示名称', 80);
   const executable = requiredText(value.executable, '可执行命令', MAX_TEXT_LENGTH);
+  const model = value.model === undefined ? '' : optionalText(value.model, '模型', 256).trim();
+  if (model.startsWith('-') || /[\r\n]/.test(model)) throw new LocalAiValidationError('模型名称无效');
   const args = stringArray(value.args, '运行参数');
   const versionArgs = stringArray(value.versionArgs, '检测参数');
   const promptMode = value.promptMode;
@@ -87,10 +91,11 @@ export function normalizeLocalAiProgram(
     throw new LocalAiValidationError('启用状态无效');
   }
 
-  return {
+  const program: LocalAiProgram = {
     id,
     name,
     executable,
+    model,
     args,
     promptMode: promptMode as LocalAiProgram['promptMode'],
     workingDirectory,
@@ -100,28 +105,77 @@ export function normalizeLocalAiProgram(
     enabled: value.enabled,
     versionArgs,
   };
+  if (model) argumentsWithModel(program);
+  return program;
 }
 
 export function buildLocalAiArguments(
   program: LocalAiProgram,
   prompt: string
 ): string[] {
-  if (program.promptMode !== 'argument') return [...program.args];
-
-  const args = program.args.map((argument) =>
-    argument.split(LOCAL_AI_PROMPT_PLACEHOLDER).join(prompt)
-  );
-
-  if (!program.args.some((argument) => argument.includes(LOCAL_AI_PROMPT_PLACEHOLDER))) {
+  const template = argumentsWithModel(program);
+  const usePromptArgument = program.promptMode === 'argument';
+  const args = template.map(argument => argument.replace(/\{\{(?:model|prompt)\}\}/g, placeholder => {
+    if (placeholder === MODEL_PLACEHOLDER) return program.model || placeholder;
+    return usePromptArgument ? prompt : placeholder;
+  }));
+  if (usePromptArgument && !template.some(argument => argument.includes(LOCAL_AI_PROMPT_PLACEHOLDER))) {
     args.push(prompt);
   }
-
   return args;
+}
+
+function argumentsWithModel({ executable, args, model }: LocalAiProgram): string[] {
+  if (!model || args.some(argument => argument.includes(MODEL_PLACEHOLDER))) return args;
+  const command = path.basename(executable);
+  if (command === 'ollama' && args[0] === 'run' && args[1] && !args[1].startsWith('-') && args[1] !== LOCAL_AI_PROMPT_PLACEHOLDER) {
+    return ['run', MODEL_PLACEHOLDER, ...args.slice(2)];
+  }
+  if (command !== 'codex' && command !== 'claude' && command !== 'gemini') {
+    throw new LocalAiValidationError('请在运行参数中用 {{model}} 指定模型的位置');
+  }
+
+  const delimiter = args.indexOf('--');
+  const end = delimiter < 0 ? args.length : delimiter;
+  const options: string[] = [];
+  for (let index = 0; index < end; index += 1) {
+    const option = args[index];
+    if (option === '--model' || (command !== 'claude' && option === '-m')) {
+      if (index + 1 < end && !args[index + 1].startsWith('-')) index += 1;
+    } else if (!option.startsWith('--model=') && !(command !== 'claude' && option.startsWith('-m'))) {
+      options.push(option);
+    }
+  }
+  const position = command === 'codex' && options[0] === 'exec' ? 1 : 0;
+  options.splice(position, 0, '--model', MODEL_PLACEHOLDER);
+  return options.concat(args.slice(end));
+}
+
+export function overlayMissingProxy(
+  env: NodeJS.ProcessEnv,
+  source: NodeJS.ProcessEnv
+): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = { ...env };
+  for (const key of PROXY_KEYS) {
+    const upper = key;
+    const lower = key.toLowerCase();
+    const value = next[upper] || next[lower] || source[upper] || source[lower];
+    if (!value) continue;
+    if (!next[upper]) next[upper] = value;
+    if (!next[lower]) next[lower] = value;
+  }
+  return next;
+}
+
+export function resolveLocalAiBaseEnvironment(
+  baseEnvironment: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  return overlayMissingProxy({ ...baseEnvironment }, readInteractiveShellProxy());
 }
 
 export function buildLocalAiEnvironment(
   program: LocalAiProgram,
-  baseEnvironment: NodeJS.ProcessEnv = process.env
+  baseEnvironment: NodeJS.ProcessEnv = resolveLocalAiBaseEnvironment()
 ): LocalAiEnvironmentResult {
   const env: NodeJS.ProcessEnv = { ...baseEnvironment };
   env.PATH = augmentExecutablePath(baseEnvironment.PATH);
@@ -130,14 +184,18 @@ export function buildLocalAiEnvironment(
     env[entry.key] = entry.value;
   }
 
-  if (program.proxy.mode !== 'inherit') {
+  const replaceProxy =
+    program.proxy.mode === 'none' ||
+    (program.proxy.mode === 'custom' && hasCustomProxyValues(program.proxy));
+
+  if (replaceProxy) {
     for (const key of PROXY_KEYS) {
       delete env[key];
       delete env[key.toLowerCase()];
     }
   }
 
-  if (program.proxy.mode === 'custom') {
+  if (program.proxy.mode === 'custom' && hasCustomProxyValues(program.proxy)) {
     assignProxy(env, 'HTTP_PROXY', program.proxy.httpProxy);
     assignProxy(env, 'HTTPS_PROXY', program.proxy.httpsProxy);
     assignProxy(env, 'ALL_PROXY', program.proxy.allProxy);
@@ -333,10 +391,61 @@ function numberInRange(
   return value;
 }
 
+function hasCustomProxyValues(proxy: LocalAiProxySettings): boolean {
+  return Boolean(proxy.httpProxy || proxy.httpsProxy || proxy.allProxy || proxy.noProxy);
+}
+
 function assignProxy(env: NodeJS.ProcessEnv, key: string, value: string): void {
   if (!value) return;
   env[key] = value;
   env[key.toLowerCase()] = value;
+}
+
+let interactiveShellProxy: NodeJS.ProcessEnv | undefined;
+
+function readInteractiveShellProxy(): NodeJS.ProcessEnv {
+  if (interactiveShellProxy) return interactiveShellProxy;
+  interactiveShellProxy = {};
+  try {
+    const result = spawnSync(
+      '/bin/zsh',
+      ['-ic', 'export -p'],
+      {
+        encoding: 'utf8',
+        timeout: 8000,
+        env: {
+          HOME: process.env.HOME ?? '',
+          USER: process.env.USER ?? '',
+          LOGNAME: process.env.LOGNAME ?? process.env.USER ?? '',
+          SHELL: '/bin/zsh',
+          TERM: 'dumb',
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          LANG: process.env.LANG ?? 'C.UTF-8',
+        },
+      }
+    );
+    const text = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+    for (const line of text.split('\n')) {
+      const match = line.match(/^export ([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (!match) continue;
+      const key = match[1];
+      if (!PROXY_KEYS.includes(key.toUpperCase() as (typeof PROXY_KEYS)[number])) continue;
+      interactiveShellProxy[key] = unquoteShellValue(match[2]);
+    }
+  } catch {
+    interactiveShellProxy = {};
+  }
+  return interactiveShellProxy;
+}
+
+function unquoteShellValue(value: string): string {
+  if (
+    (value.startsWith("'") && value.endsWith("'")) ||
+    (value.startsWith('"') && value.endsWith('"'))
+  ) {
+    return value.slice(1, -1);
+  }
+  return value;
 }
 
 function addProxySecrets(secrets: string[], proxy: string): void {

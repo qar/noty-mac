@@ -27,6 +27,7 @@ export interface LocalAiProgram {
   id: string;
   name: string;
   executable: string;
+  model: string;
   args: string[];
   promptMode: LocalAiPromptMode;
   workingDirectory: string;

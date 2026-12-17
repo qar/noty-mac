@@ -8,6 +8,7 @@ const {
   buildLocalAiArguments,
   buildLocalAiEnvironment,
   normalizeLocalAiProgram,
+  overlayMissingProxy,
   redactLocalAiOutput,
   redactLocalAiStreamingOutput,
   resolveLocalAiExecutable,
@@ -54,9 +55,38 @@ test('builds argument arrays without changing quotes, newlines, or Unicode', () 
   );
 });
 
+test('uses the selected model once for Codex and preserves arguments after the option delimiter', () => {
+  const legacy = program({
+    executable: '/opt/homebrew/bin/codex',
+    args: ['exec', '-m', 'old', '--model=other', '-mthird', '--ephemeral', '-', '--', '--model', 'positional'],
+    promptMode: 'stdin',
+  });
+  assert.deepEqual(buildLocalAiArguments(normalizeLocalAiProgram(legacy), 'prompt'), legacy.args);
+  const configured = normalizeLocalAiProgram({ ...legacy, model: ' provider/model-v2 ' });
+  assert.deepEqual(buildLocalAiArguments(configured, 'prompt'), [
+    'exec', '--model', 'provider/model-v2', '--ephemeral', '-', '--', '--model', 'positional',
+  ]);
+});
+
+test('uses the CLI model convention for Claude, Gemini, and Ollama', () => {
+  for (const executable of ['claude', 'gemini']) {
+    const configured = normalizeLocalAiProgram(program({ executable, model: 'selected', args: ['-p', '{{prompt}}'] }));
+    assert.deepEqual(buildLocalAiArguments(configured, 'hello'), ['--model', 'selected', '-p', 'hello']);
+  }
+  const ollama = normalizeLocalAiProgram(program({ executable: 'ollama', model: 'qwen3:8b', args: ['run', 'llama3.2', '{{prompt}}'] }));
+  assert.deepEqual(buildLocalAiArguments(ollama, 'hello'), ['run', 'qwen3:8b', 'hello']);
+});
+
+test('allows custom model argument positions without recursively expanding the prompt', () => {
+  const configured = normalizeLocalAiProgram(program({ model: 'custom/model', args: ['--engine={{model}}', '{{prompt}}'] }));
+  assert.deepEqual(buildLocalAiArguments(configured, 'Keep {{model}} literal'), ['--engine=custom/model', 'Keep {{model}} literal']);
+  assert.throws(() => normalizeLocalAiProgram(program({ model: 'custom/model' })), /\{\{model\}\}/);
+});
+
 test('normalizes configuration and rejects duplicate or invalid environment keys', () => {
   const normalized = normalizeLocalAiProgram(program({ timeoutMs: 1000 }));
   assert.equal(normalized.name, 'Test AI');
+  assert.equal(normalized.model, '');
   assert.throws(
     () => normalizeLocalAiProgram(program({ environment: [
       { key: 'TOKEN', value: 'one', secret: true },
@@ -109,6 +139,49 @@ test('merges custom proxy values in both cases and collects secrets', () => {
   );
   assert.equal(withoutProxy.env.HTTP_PROXY, undefined);
   assert.equal(withoutProxy.env.http_proxy, undefined);
+});
+
+test('keeps inherited proxy when custom fields are empty after a decrypt miss', () => {
+  const inherited = {
+    PATH: '/usr/bin',
+    HTTP_PROXY: 'http://127.0.0.1:7897',
+    http_proxy: 'http://127.0.0.1:7897',
+    HTTPS_PROXY: 'http://127.0.0.1:7897',
+    https_proxy: 'http://127.0.0.1:7897',
+    ALL_PROXY: 'socks5://127.0.0.1:7897',
+    all_proxy: 'socks5://127.0.0.1:7897',
+  };
+  const { env } = buildLocalAiEnvironment(
+    program({
+      proxy: {
+        mode: 'custom',
+        httpProxy: '',
+        httpsProxy: '',
+        allProxy: '',
+        noProxy: '',
+      },
+    }),
+    inherited
+  );
+  assert.equal(env.HTTP_PROXY, inherited.HTTP_PROXY);
+  assert.equal(env.HTTPS_PROXY, inherited.HTTPS_PROXY);
+  assert.equal(env.ALL_PROXY, inherited.ALL_PROXY);
+});
+
+test('fills missing proxy values from a shell snapshot without overwriting custom ones', () => {
+  const env = overlayMissingProxy(
+    { PATH: '/usr/bin', HTTP_PROXY: 'http://custom' },
+    {
+      HTTP_PROXY: 'http://127.0.0.1:7897',
+      HTTPS_PROXY: 'http://127.0.0.1:7897',
+      ALL_PROXY: 'socks5://127.0.0.1:7897',
+      http_proxy: 'http://127.0.0.1:7897',
+    }
+  );
+  assert.equal(env.HTTP_PROXY, 'http://custom');
+  assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:7897');
+  assert.equal(env.ALL_PROXY, 'socks5://127.0.0.1:7897');
+  assert.equal(env.https_proxy, 'http://127.0.0.1:7897');
 });
 
 test('redacts complete secrets and withholds a secret split across stream chunks', () => {

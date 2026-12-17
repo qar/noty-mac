@@ -46,7 +46,6 @@ export class PlaneDetailsClient {
     this.users.set(channel.id, entry);
     return entry.result;
   }
-
   async read(channel: Channel, plane: PlaneEvent, apiKey: string): Promise<{ issueIdentifier?: string; issueName?: string }> {
     const base = safeWebUrl(channel.planeBaseUrl)?.replace(/\/+$/, '');
     const workspace = channel.planeWorkspaceSlug || plane.workspaceSlug;

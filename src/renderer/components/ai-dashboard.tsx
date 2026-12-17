@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { LayoutDashboard, Terminal } from 'lucide-react';
 import type { ActiveAiPane } from '../../main/types';
 import { effectiveKind, formatRelativeTime, STATE_LABELS } from '../workspace-ui';
+import { ProcessingReportView } from './processing-report';
 
 interface AiDashboardProps {
   panes: ActiveAiPane[];
@@ -55,6 +56,7 @@ export function AiDashboard({ panes, loadState, changedPaneIds, onJump }: AiDash
 
   return (
     <main className="ai-dashboard">
+      <ProcessingReportView />
       <header className="ai-dashboard-header">
         <div className="ai-dashboard-heading">
           <span className="ai-dashboard-prefix">NOTY / 01</span>

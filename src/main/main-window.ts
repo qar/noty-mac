@@ -16,7 +16,7 @@ import * as path from 'path';
 import { setDockIcon } from './app-icon';
 import { stopLocalAiRunsForOwner } from './ipc-local-ai';
 
-export type MainWindowView = 'dashboard' | 'workspace' | 'workflow' | 'settings' | 'notifications';
+export type MainWindowView = 'dashboard' | 'workspace' | 'workflow' | 'automation' | 'settings' | 'notifications';
 interface DesktopWindowState {
   view: MainWindowView;
   pinned: boolean;

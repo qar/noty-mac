@@ -141,9 +141,11 @@ function normalizeNotificationMetadata(data) {
 }
 
 class NtfyClient extends EventEmitter {
-  constructor(notifications) {
+  constructor(notifications, onPlaneEvent, onNtfyEvent) {
     super();
     this.notifications = notifications;
+    this.onPlaneEvent = onPlaneEvent;
+    this.onNtfyEvent = onNtfyEvent;
     this.connections = new Map(); // channelId -> EventSource
     this.reconnectTimers = new Map();
     this.systemNotifications = new Map();
@@ -377,6 +379,8 @@ class NtfyClient extends EventEmitter {
         delete metadata.plane.parseError;
       }
     }
+    if (plane && !this.stopping) await this.onPlaneEvent?.(channel, metadata.plane, normalizedTimestamp);
+    if (this.stopping) return;
     const notification = {
       id: existing?.id || generateId(),
       ntfyId: data.id || null,
@@ -392,6 +396,8 @@ class NtfyClient extends EventEmitter {
     if (metadata) {
       notification.metadata = metadata;
     }
+    if (!plane) await this.onNtfyEvent?.(channel, notification);
+    if (this.stopping) return;
     const ignore = plane && await this.isOwnPlaneEvent(channel, metadata.plane);
     if (this.stopping) return;
     if (ignore) {
